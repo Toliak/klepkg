@@ -1,9 +1,14 @@
 package repository
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/toliak/klepkg/internal/model"
 )
 
 func writeTestFile(t *testing.T, path, content string) {
@@ -62,5 +67,27 @@ func TestResolveLocalRejectsSymlinkEscape(t *testing.T) {
 	}
 	if _, err := ResolveLocal(root, "link"); err == nil {
 		t.Fatal("expected symlink escape error")
+	}
+}
+
+func TestRedactCredentialURLInError(t *testing.T) {
+	url := "https://user:s3cr3t@example.com/repo.git"
+	err := fmt.Errorf("authentication failed for %s", url)
+	got := sanitized("fetch repository", url, err).Error()
+	if strings.Contains(got, "s3cr3t") || strings.Contains(got, "user:") || strings.Contains(got, url) {
+		t.Fatalf("credentials leaked in error: %s", got)
+	}
+	if !strings.Contains(got, "<redacted>") {
+		t.Fatalf("credentials were not redacted: %s", got)
+	}
+}
+
+func TestMaterializeRedactsCredentialURL(t *testing.T) {
+	root := t.TempDir()
+	repo := model.Repository{Type: TypeGit, URL: "https://user:s3cr3t@127.0.0.1:1/repo.git"}
+	if _, err := Materialize(context.Background(), root, "demo", repo, model.LockedRepository{}, false); err == nil {
+		t.Fatal("expected clone failure")
+	} else if strings.Contains(err.Error(), "s3cr3t") {
+		t.Fatalf("credentials leaked in error: %v", err)
 	}
 }

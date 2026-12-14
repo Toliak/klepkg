@@ -11,7 +11,7 @@ klepkg gives you the undeniable urge to package it.
 
 ## Commands
 
-Run inside a bundle root, or pass `--root <dir>`:
+Run these on the host from a bundle root, or pass `--root <dir>`:
 
 ```sh
 klepkg init [--update]          # materialize repositories and write the lock
@@ -26,7 +26,8 @@ a temporary file and leaves the previous Makefile untouched on failure.
 
 ## Bundle files
 
-- `bundle.yaml` — package references, enabled targets, tool version, default target
+- `bundle.yaml` — package references, enabled targets, default target
+- `bootstrap.mk` — tool version, release URL, and per-architecture hashes
 - `targets.yaml` — platform and pinned base image per target
 - `repositories.yaml` / `repositories.lock` — external package repositories
 - `configure.yaml` — environment-variable definitions (no secret values)
@@ -49,7 +50,8 @@ context. Raw dependencies remain files.
 ## Development
 
 Requirements: Go (see `go.mod`), Make, Podman, GNU tar with zstd support, zstd,
-`sha256sum`, and for the end-to-end suite `uv` with Python 3.13.
+`sha256sum`, and for the end-to-end suite `uv` with Python 3.13. No Git CLI is
+required: repository materialization uses pure-Go go-git.
 
 ```sh
 go vet ./...
@@ -77,12 +79,15 @@ or a required host tool is missing.
 Static binaries are built with `CGO_ENABLED=0`:
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/klepkg-v0.1.0-linux-amd64 ./cmd/klepkg
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/klepkg-v0.1.0-linux-arm64 ./cmd/klepkg
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w -X main.version=v0.1.0' -o dist/klepkg-v0.1.0-linux-amd64 ./cmd/klepkg
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w -X main.version=v0.1.0' -o dist/klepkg-v0.1.0-linux-arm64 ./cmd/klepkg
 (cd dist && sha256sum klepkg-* > SHA256SUMS)
 ```
 
-Tagged `v*` releases publish both binaries and `SHA256SUMS`. Bundles verify the
-checksum before installing the tool.
+Tagged `v*` releases publish raw per-architecture static binaries (plus optional
+`SHA256SUMS`); there are no runtime archives. The bundle's `bootstrap.mk` pins
+the version, release URL, and per-architecture SHA-256 values; the root Makefile
+verifies the downloaded binary against those pins before installing it as
+`./klepkg` and executing it directly on the host.
 
 See `../DETAILS.md` for the design baseline and `TODO.md` for remaining work.

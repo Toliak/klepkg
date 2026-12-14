@@ -3,11 +3,14 @@ package initpkg
 import (
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"gopkg.in/yaml.v3"
 
 	"github.com/toliak/klepkg/internal/model"
@@ -23,30 +26,59 @@ func writeTestFile(t *testing.T, path, content string) {
 	}
 }
 
-func requireGit(t *testing.T) {
+func initRepo(t *testing.T, dir string) *git.Repository {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
+	r, err := git.PlainInitWithOptions(dir, &git.PlainInitOptions{
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName("main")},
+	})
+	if err != nil {
+		t.Fatalf("init %s: %v", dir, err)
+	}
+	return r
+}
+
+func commitFile(t *testing.T, r *git.Repository, dir, content, message string) plumbing.Hash {
+	t.Helper()
+	writeTestFile(t, filepath.Join(dir, "file.txt"), content)
+	w, err := r.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	if _, err := w.Add("file.txt"); err != nil {
+		t.Fatalf("add file.txt: %v", err)
+	}
+	hash, err := w.Commit(message, &git.CommitOptions{
+		Author: &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+	})
+	if err != nil {
+		t.Fatalf("commit %s: %v", message, err)
+	}
+	return hash
+}
+
+func moveTag(t *testing.T, r *git.Repository, name string, hash plumbing.Hash) {
+	t.Helper()
+	if _, err := r.Tag(name); err == nil {
+		if err := r.DeleteTag(name); err != nil {
+			t.Fatalf("delete tag %s: %v", name, err)
+		}
+	}
+	if _, err := r.CreateTag(name, hash, nil); err != nil {
+		t.Fatalf("create tag %s: %v", name, err)
 	}
 }
 
-func git(t *testing.T, dir string, args ...string) string {
+func headCommit(t *testing.T, dir string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=test",
-		"GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=test",
-		"GIT_COMMITTER_EMAIL=test@example.com",
-		"GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_CONFIG_SYSTEM=/dev/null",
-	)
-	out, err := cmd.CombinedOutput()
+	r, err := git.PlainOpen(dir)
 	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
+		t.Fatalf("open %s: %v", dir, err)
 	}
-	return strings.TrimSpace(string(out))
+	ref, err := r.Head()
+	if err != nil {
+		t.Fatalf("head %s: %v", dir, err)
+	}
+	return strings.ToLower(ref.Hash().String())
 }
 
 func readLock(t *testing.T, root string) model.LockFile {
@@ -81,15 +113,10 @@ func TestRunDoesNotWriteLockOnFailure(t *testing.T) {
 }
 
 func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
-	requireGit(t)
-
 	src := t.TempDir()
-	git(t, src, "init", "-q", "-b", "main")
-	writeTestFile(t, filepath.Join(src, "file.txt"), "one\n")
-	git(t, src, "add", "file.txt")
-	git(t, src, "commit", "-q", "-m", "one")
-	git(t, src, "tag", "v1")
-	first := git(t, src, "rev-parse", "HEAD")
+	r := initRepo(t, src)
+	first := commitFile(t, r, src, "one\n", "one")
+	moveTag(t, r, "v1", first)
 
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "repositories.yaml"),
@@ -99,18 +126,15 @@ func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
 		t.Fatalf("initial run: %v", err)
 	}
 	checkout := filepath.Join(root, ".packages", "demo")
-	if got := git(t, checkout, "rev-parse", "HEAD"); got != first {
-		t.Fatalf("initial checkout = %s, want %s", got, first)
+	if got := headCommit(t, checkout); got != first.String() {
+		t.Fatalf("initial checkout = %s, want %s", got, first.String())
 	}
-	if got := readLock(t, root).Repositories["demo"].Commit; got != first {
-		t.Fatalf("initial lock = %s, want %s", got, first)
+	if got := readLock(t, root).Repositories["demo"].Commit; got != first.String() {
+		t.Fatalf("initial lock = %s, want %s", got, first.String())
 	}
 
-	writeTestFile(t, filepath.Join(src, "file.txt"), "two\n")
-	git(t, src, "add", "file.txt")
-	git(t, src, "commit", "-q", "-m", "two")
-	git(t, src, "tag", "-f", "v1")
-	second := git(t, src, "rev-parse", "HEAD")
+	second := commitFile(t, r, src, "two\n", "two")
+	moveTag(t, r, "v1", second)
 	if second == first {
 		t.Fatal("source commit did not advance")
 	}
@@ -118,20 +142,55 @@ func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
 	if err := Run(root, false, io.Discard); err != nil {
 		t.Fatalf("locked run: %v", err)
 	}
-	if got := git(t, checkout, "rev-parse", "HEAD"); got != first {
-		t.Fatalf("locked run followed moved ref: HEAD = %s, want %s", got, first)
+	if got := headCommit(t, checkout); got != first.String() {
+		t.Fatalf("locked run followed moved ref: HEAD = %s, want %s", got, first.String())
 	}
-	if got := readLock(t, root).Repositories["demo"].Commit; got != first {
-		t.Fatalf("locked run rewrote commit: %s, want %s", got, first)
+	if got := readLock(t, root).Repositories["demo"].Commit; got != first.String() {
+		t.Fatalf("locked run rewrote commit: %s, want %s", got, first.String())
 	}
 
 	if err := Run(root, true, io.Discard); err != nil {
 		t.Fatalf("update run: %v", err)
 	}
-	if got := git(t, checkout, "rev-parse", "HEAD"); got != second {
-		t.Fatalf("update run HEAD = %s, want %s", got, second)
+	if got := headCommit(t, checkout); got != second.String() {
+		t.Fatalf("update run HEAD = %s, want %s", got, second.String())
 	}
-	if got := readLock(t, root).Repositories["demo"].Commit; got != second {
-		t.Fatalf("update run lock = %s, want %s", got, second)
+	if got := readLock(t, root).Repositories["demo"].Commit; got != second.String() {
+		t.Fatalf("update run lock = %s, want %s", got, second.String())
+	}
+}
+
+func TestRunWithoutGitInPath(t *testing.T) {
+	empty := t.TempDir()
+	t.Setenv("PATH", empty)
+
+	src := t.TempDir()
+	r := initRepo(t, src)
+	commitFile(t, r, src, "one\n", "one")
+
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "repositories.yaml"),
+		"schema: 1\nrepositories:\n  demo:\n    type: git\n    url: \"file://"+src+"\"\n    ref: HEAD\n")
+
+	if err := Run(root, false, io.Discard); err != nil {
+		t.Fatalf("run without git on PATH: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "repositories.lock")); err != nil {
+		t.Fatalf("repositories.lock was not written: %v", err)
+	}
+	if got := readLock(t, root).Repositories["demo"].Source; got != "file://"+src {
+		t.Fatalf("lock source = %q, want %q", got, "file://"+src)
+	}
+
+	checkout, err := git.PlainOpen(filepath.Join(root, ".packages", "demo"))
+	if err != nil {
+		t.Fatalf("open checkout: %v", err)
+	}
+	remoteHead, err := checkout.Reference(plumbing.NewRemoteHEADReferenceName("origin"), false)
+	if err != nil {
+		t.Fatalf("resolve refs/remotes/origin/HEAD: %v", err)
+	}
+	if want := plumbing.NewRemoteReferenceName("origin", "main"); remoteHead.Type() != plumbing.SymbolicReference || remoteHead.Target() != want {
+		t.Fatalf("origin HEAD = %s, want symbolic ref to %s", remoteHead.String(), want)
 	}
 }
