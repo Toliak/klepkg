@@ -1,0 +1,75 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Unit tests
+        run: go test ./...
+
+      - name: Cross-build static binaries
+        run: |
+          set -eu
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+              go build -trimpath -ldflags '-s -w -X main.version=test' \
+              -o "dist/klepkg-test-linux-$arch" ./cmd/klepkg
+          done
+
+      - name: Verify static binaries
+        run: |
+          set -eu
+          for file in dist/klepkg-*; do
+            if ldd "$file" 2>&1 | grep -q 'not a dynamic executable\|not found'; then
+              continue
+            fi
+            echo "$file is dynamically linked" >&2
+            exit 1
+          done
+          (cd dist && sha256sum klepkg-* > SHA256SUMS)
+
+      - name: Install Podman and zstd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman zstd
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.5"
+
+      - name: Install Python 3.13
+        run: uv python install 3.13
+
+      - name: Sync test environment
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run --locked ruff check .
+
+      - name: Format check
+        run: uv run --locked ruff format --check .
+
+      - name: End-to-end tests
+        env:
+          KLEPKG_E2E: "1"
+          KLEPKG_BIN: ${{ github.workspace }}/dist/klepkg-test-linux-amd64
+        run: uv run --locked pytest test/e2e -v

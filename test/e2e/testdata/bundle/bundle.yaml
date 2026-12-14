@@ -1,0 +1,10 @@
+schema: 1
+tool_version: v0.1.0
+default_target: target-a
+packages:
+  - local:base
+  - local:middle
+  - local:app
+targets:
+  - target-a
+  - target-b

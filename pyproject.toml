@@ -1,0 +1,32 @@
+[project]
+name = "klepkg-e2e"
+version = "0.0.0"
+description = "Black-box end-to-end tests for the compiled klepkg CLI"
+requires-python = "==3.13.*"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.9",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["test/e2e"]
+addopts = "-ra --strict-config --strict-markers"
+markers = [
+    "e2e: black-box end-to-end test requiring a prebuilt klepkg binary, Podman, and network access",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"

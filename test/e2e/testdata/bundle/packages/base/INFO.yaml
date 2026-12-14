@@ -1,0 +1,13 @@
+schema: 1
+name: base
+version: "1.0.0"
+revision: "1"
+containerfiles:
+  target-a: target-a.Containerfile
+  target-b: target-b.Containerfile
+outputs:
+  data:
+    path: /out/data
+  seed:
+    path: /out/seed.txt
+    mode: raw

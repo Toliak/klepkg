@@ -1,0 +1,16 @@
+schema: 1
+name: middle
+version: "1.0.0"
+revision: "1"
+containerfiles:
+  target-a: target-a.Containerfile
+  target-b: target-b.Containerfile
+build_dependencies:
+  - package: base
+    outputs: [data]
+outputs:
+  data:
+    path: /out/data
+  note:
+    path: /out/note.txt
+    mode: raw

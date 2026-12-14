@@ -1,0 +1,8 @@
+schema: 1
+targets:
+  target-a:
+    platform: linux/amd64
+    base_image: docker.io/library/alpine:3.24
+  target-b:
+    platform: linux/amd64
+    base_image: docker.io/library/alpine:3.24
