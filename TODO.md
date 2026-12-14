@@ -1,12 +1,13 @@
 # klepkg TODO
 
-Status: design and initial implementation. See `../DETAILS.md` for the design baseline and `../AGENTS.md` for workspace rules.
+Status: design and initial implementation. See `../DETAILS.md` for the design baseline and settled/deferred decisions (§16), and `../AGENTS.md` for workspace rules.
 
 Settled decisions:
 
 - Implementation language is **Go**, released as a static binary (`CGO_ENABLED=0`) for `linux/amd64` and `linux/arm64`.
 - The tool is distributed as an architecture-specific static-binary archive verified by SHA-256; see `../kle-oss-bundle/TODO.md` for the bootstrap contract.
 - CLI surface: `init`, `configure`, `check`, `generate` (`--version` and `--help` included).
+- Shared decisions and deferrals collected from the three TODOs are recorded in `../DETAILS.md` §16; this file lists tool-specific tasks only.
 
 ## Go conventions (mandatory)
 
@@ -51,7 +52,7 @@ Settled decisions:
 
 ## Commands
 
-- [ ] `init`: materialize repositories and handle lock creation inside the bootstrap container; network access is allowed here only. Finalize the exact boundary with the bundle's `make init`.
+- [ ] `init`: host `make init` only starts the pinned bootstrap container; the bootstrap downloads/verifies/installs the tool, then `klepkg init` owns repository materialization and lock creation. `init` runs `configure` on demand before repository download; network access for CLI commands is limited to `init` (§16, items 1-2).
 - [ ] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [ ] `check`: read-only, offline, no Podman, no writes.
 - [ ] `generate`: run exactly the same validation, then emit the Makefile; offline, no Podman, no Make, no builds.
@@ -70,15 +71,15 @@ Settled decisions:
 - [ ] Write secrets separately with restrictive permissions; never place them in generated Makefiles, manifests, ARG values, logs, or committed files.
 - [ ] Make re-runs idempotent; have `check` verify that every required variable has a valid resolved value.
 - [ ] Keep `configure` local: no network, no Podman, no builds.
-- [ ] Do not decide how values reach packages yet; that is intentionally deferred.
+- [ ] Do not decide how values reach packages yet; that is intentionally deferred (`../DETAILS.md` §16, item 5).
 
 ## Makefile generation
 
-- [ ] Define build, artifact, stamp, and manifest path conventions.
+- [ ] Define deterministic, target/package-scoped build, artifact, stamp, and manifest path conventions, including an explicit raw/passthrough case (`../DETAILS.md` §16, item 7).
 - [ ] Generate one build node per package/target/variant, with one stamp per node; all outputs belong to that node.
-- [ ] Generate dependency staging/extraction under `/deps/<package>/<artifact>/`.
+- [ ] Generate dependency staging/extraction under `/deps/<package>/<artifact>/`; for raw passthrough artifacts, copy the file at a deterministic path instead of extracting (§7, §16, item 11).
 - [ ] Generate explicit Podman build/export commands including `--build-arg BASE_IMAGE=...` and target platform.
-- [ ] Generate `.tar.zst` creation, hashing, and atomic publication; no successful stamp or partial output on failure.
+- [ ] Generate `.tar.zst` creation (or byte-identical copy for raw passthrough artifacts), hashing, and atomic publication; no successful stamp or partial output on failure.
 - [ ] Add rebuild dependencies on recipes, overlays, Containerfiles, targets, ARG values, and dependency artifacts.
 - [ ] Keep it non-recursive, deterministic, inspectable, and executable with `make -j`.
 - [ ] Ensure the result parses no YAML and invokes neither `klepkg` nor Git.
@@ -92,7 +93,7 @@ Testing philosophy (pinned):
 - **If a unit test is created, it must check bad behaviour**: invalid schemas, malformed input, cycles, missing outputs, failed generation, bad diagnostics, nil-able pointer misuse, and other error/failure paths.
 
 - [ ] Build one e2e fixture `base` / `middle` / `app` with two target Containerfiles, owned by `klepkg` tests only.
-- [ ] In that fixture cover multiple artifacts from one package, artifact selection by dependents, missing outputs, dependency cycles, no-op rebuilds, leaf/dependency/target-specific changes, failed-build cleanup, and running the generated Makefile without `klepkg`.
+- [ ] In that fixture cover multiple artifacts from one package, artifact selection by dependents (including a raw passthrough artifact), missing outputs, dependency cycles, no-op rebuilds, leaf/dependency/target-specific changes, failed-build cleanup, and running the generated Makefile without `klepkg`.
 - [ ] Add only a small number of negative unit tests for schemas, resolver, `Optional[T]`, `configure`, and Makefile determinism, limited to invalid input and failure paths.
 - [ ] Verify secrets never appear in generated files, logs, or manifests.
 - [ ] CI: `go vet`, `go test`, cross-builds for `amd64` and `arm64`, static-binary verification, and `SHA256SUMS` generation.
@@ -104,8 +105,4 @@ Testing philosophy (pinned):
 
 ## Open decisions
 
-- Exact `klepkg init` responsibilities versus host `make init`.
-- `repositories.lock` format and repository update semantics.
-- Artifact filename templates and build-manifest format.
-- Whether `generate` should also emit a machine-readable build plan.
-- How configured environment values are passed to packages (deferred; secrets must not become ordinary build ARGs).
+None. Shared decisions and deferrals are recorded in `../DETAILS.md` §16; tool-specific implementation tasks above still stand.
