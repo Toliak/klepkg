@@ -22,7 +22,6 @@ func baseBundle(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	writeFile(t, root, "bundle.yaml", `schema: 1
-tool_version: "1"
 default_target: debian
 packages:
   - "local:app"
@@ -62,7 +61,6 @@ containerfile: Containerfile
 func TestUnknownField(t *testing.T) {
 	root := baseBundle(t)
 	writeFile(t, root, "bundle.yaml", `schema: 1
-tool_version: "1"
 default_target: debian
 packages:
   - "local:app"
@@ -78,7 +76,6 @@ bogus: true
 func TestMissingTarget(t *testing.T) {
 	root := baseBundle(t)
 	writeFile(t, root, "bundle.yaml", `schema: 1
-tool_version: "1"
 default_target: debian
 packages:
   - "local:app"
@@ -107,7 +104,6 @@ func assertPlanError(t *testing.T, root string, parts ...string) {
 func TestSelectedPackageWithUndefinedRepository(t *testing.T) {
 	root := baseBundle(t)
 	writeFile(t, root, "bundle.yaml", `schema: 1
-tool_version: "1"
 default_target: debian
 packages:
   - "missing:app"
@@ -120,7 +116,6 @@ targets:
 func TestSelectedGitPackageRequiresLockEntry(t *testing.T) {
 	root := baseBundle(t)
 	writeFile(t, root, "bundle.yaml", `schema: 1
-tool_version: "1"
 default_target: debian
 packages:
   - "remote:app"
@@ -189,7 +184,6 @@ containerfile: Containerfile
 func TestEmptyPackageSelection(t *testing.T) {
 	root := baseBundle(t)
 	writeFile(t, root, "bundle.yaml", `schema: 1
-tool_version: "1"
 default_target: debian
 packages: []
 targets:
@@ -201,7 +195,6 @@ targets:
 func TestDependencyCycle(t *testing.T) {
 	root := baseBundle(t)
 	writeFile(t, root, "bundle.yaml", `schema: 1
-tool_version: "1"
 default_target: debian
 packages:
   - "local:app"
@@ -239,7 +232,6 @@ containerfile: Containerfile
 func TestMissingDependencyOutput(t *testing.T) {
 	root := baseBundle(t)
 	writeFile(t, root, "bundle.yaml", `schema: 1
-tool_version: "1"
 default_target: debian
 packages:
   - "local:app"

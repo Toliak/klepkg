@@ -9,7 +9,6 @@ const (
 
 type Bundle struct {
 	Schema        int      `yaml:"schema"`
-	ToolVersion   string   `yaml:"tool_version"`
 	DefaultTarget string   `yaml:"default_target"`
 	Packages      []string `yaml:"packages"`
 	Targets       []string `yaml:"targets"`

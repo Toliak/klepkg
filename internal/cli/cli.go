@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"github.com/toliak/klepkg/internal/configure"
 	"github.com/toliak/klepkg/internal/generate"
 	"github.com/toliak/klepkg/internal/initpkg"
-	"github.com/toliak/klepkg/internal/loader"
 	"github.com/toliak/klepkg/internal/resolve"
 )
 
@@ -84,9 +82,6 @@ func (r Runner) runInit(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
-	if err := r.ensureConfigured(*root); err != nil {
-		return r.fail(err)
-	}
 	if err := initpkg.Run(*root, *update, r.Stdout); err != nil {
 		return r.fail(err)
 	}
@@ -151,21 +146,6 @@ func (r Runner) runGenerate(args []string) int {
 	}
 	fmt.Fprintf(r.Stdout, "generated %s\n", path)
 	return ExitOK
-}
-
-func (r Runner) ensureConfigured(root string) error {
-	if _, err := os.Stat(filepath.Join(root, loader.BundleStateDir, loader.ConfigValuesFileName)); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return configure.Run(configure.Options{
-		Root:      root,
-		Defaults:  true,
-		Input:     r.Stdin,
-		Output:    r.Stdout,
-		ErrOutput: r.Stderr,
-	})
 }
 
 func (r Runner) fail(err error) int {

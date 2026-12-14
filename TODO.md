@@ -52,7 +52,7 @@ Settled decisions:
 
 ## Commands
 
-- [x] `init`: host `make init` only starts the pinned bootstrap container; the bootstrap downloads/verifies/installs the tool, then `klepkg init` owns repository materialization and lock creation. `init` runs `configure` on demand before repository download; network access for CLI commands is limited to `init` (§16, items 1-2).
+- [x] `init`: host `make init` installs/verifies the tool and invokes `klepkg init`, which owns repository materialization and lock creation. Configuration is a separate explicit step; network access for CLI commands is limited to `init` (§16, items 1-2).
 - [x] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [x] `check`: read-only, offline, no Podman, no writes.
 - [x] `generate`: run exactly the same validation, then emit the Makefile; offline, no Podman, no Make, no builds.
