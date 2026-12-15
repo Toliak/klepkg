@@ -259,6 +259,55 @@ def test_environment_overrides_wrapper_config(tmp_path: Path) -> None:
     assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest
 
 
+def test_file_url_base_url_overrides_wrapper_config(tmp_path: Path) -> None:
+    arch = host_arch()
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    asset = dist / f"klepkg-test-linux-{arch}"
+    asset.write_bytes(FAKE_TOOL)
+    digest = hashlib.sha256(FAKE_TOOL).hexdigest()
+
+    bundle = make_bundle(tmp_path, "file:///nonexistent", digest)
+    result = run_wrapper(
+        bundle,
+        "klepkg:check",
+        env={
+            "KLEPKG_BASE_URL": f"file://{dist}",
+            "KLEPKG_SHA256_AMD64": digest,
+            "KLEPKG_SHA256_ARM64": digest,
+        },
+    )
+
+    assert result.returncode == 0, result.stderr
+    installed = bundle / ".tool" / "klepkg"
+    assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest
+
+
+def test_file_url_requires_curl(tmp_path: Path) -> None:
+    digest = hashlib.sha256(FAKE_TOOL).hexdigest()
+
+    bin_dir = make_bin_dir(
+        tmp_path,
+        ("sha256sum", "uname", "mkdir", "rm", "chmod", "mv", "cp"),
+    )
+    log = tmp_path / "wget.log"
+    wget = bin_dir / "wget"
+    wget.write_text('#!/bin/sh\nprintf invoked >> "$WGET_LOG"\nexit 0\n')
+    wget.chmod(0o755)
+
+    bundle = make_bundle(tmp_path, "file:///nonexistent", digest)
+    result = run_wrapper(
+        bundle,
+        "klepkg:check",
+        env={"PATH": str(bin_dir), "WGET_LOG": str(log)},
+    )
+
+    assert result.returncode != 0
+    assert "file:// base URL requires curl" in result.stderr
+    assert not log.exists()
+    assert not (bundle / ".tool").exists()
+
+
 def test_bad_downloaded_hash_does_not_install(tmp_path: Path) -> None:
     arch = host_arch()
     asset = tmp_path / f"klepkg-test-linux-{arch}"

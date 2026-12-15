@@ -57,9 +57,16 @@ ensure_tool() {
   else
     die "curl or wget is required to download klepkg"
   fi
-  mkdir -p "$tool_dir"
   asset="klepkg-$KLEPKG_VERSION-linux-$arch"
   url="$KLEPKG_BASE_URL/$asset"
+  if [ "$downloader" = wget ]; then
+    case $url in
+      file://*)
+        die "file:// base URL requires curl; wget does not support the file scheme"
+        ;;
+    esac
+  fi
+  mkdir -p "$tool_dir"
   printf 'Downloading %s\n' "$asset"
   tmp="$tool_dir/klepkg.tmp.$$"
   rm -f "$tmp"
