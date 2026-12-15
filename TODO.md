@@ -31,7 +31,7 @@ Settled decisions:
 
 ## Schemas
 
-- [x] Define versioned schemas for `bundle.yaml`, `targets.yaml`, `repositories.yaml`, `repositories.lock`, `configure.yaml`, `INFO.yaml`, and `ARG.yaml`.
+- [x] Define versioned schemas for `bundle.yaml` (with `targets`, `repositories`, and `variables` sections), `repositories.lock`, `INFO.yaml`, and `ARG.yaml`.
 - [x] Reject malformed YAML, duplicate keys, unknown fields, and unsupported schema versions.
 - [x] Produce errors that identify the file and, where possible, YAML location and package/target.
 - [x] Add golden fixtures for valid and invalid inputs.
@@ -47,7 +47,7 @@ Settled decisions:
 - [x] Validate dependency artifact selections against the referenced package's outputs.
 - [x] Expand build nodes per package/target; resolve dependencies within target scope.
 - [x] Detect missing packages, cycles, ambiguous names, cross-target dependencies, and output collisions.
-- [x] Resolve configured values when loading `targets.yaml` and `bundle.yaml`, so a target can reference a configured base image.
+- [x] Resolve configured values when loading `bundle.yaml`, so a target can reference a configured base image; secret-typed variables are excluded from expansion.
 - [x] Produce a deterministic resolved build plan.
 
 ## Commands
@@ -67,9 +67,9 @@ Settled decisions:
 
 ## Configure
 
-`configure.yaml` — the variable definitions — is owned by the bundle; see `../DETAILS.md` section 12.
+The `variables` section of `bundle.yaml` — the variable definitions — is owned by the bundle; see `../DETAILS.md` section 12.
 
-- [x] Define the `configure.yaml` schema: `name`, `prompt`/`description`, `type` (`string`, `secret`, `bool`, `path`, `enum`), `default`, `required`, `validation`, and optional `scope`.
+- [x] Define the variable-definition schema: `name`, `prompt`/`description`, `type` (`string`, `secret`, `bool`, `path`, `enum`), `default`, `required`, `validation`, and optional `scope`.
 - [x] Implement `klepkg configure` as an ordered, kickstart-like prompt sequence with defaults from existing answers.
 - [x] Support `--defaults`, `--answers FILE`, and environment-supplied non-interactive/CI input.
 - [x] Validate types, required values, enums, regexes, and paths; errors identify the variable and file.

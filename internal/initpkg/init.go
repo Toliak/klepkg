@@ -4,21 +4,23 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"sort"
 
+	"github.com/toliak/klepkg/internal/loader"
 	"github.com/toliak/klepkg/internal/model"
 	"github.com/toliak/klepkg/internal/repository"
 )
 
-// Run materializes the repositories declared in <root>/repositories.yaml and
-// writes the resulting <root>/repositories.lock. When update is false, commits
-// recorded in an existing lock are honored and moved refs are not followed.
+// Run materializes the repositories declared in <root>/bundle.yaml and writes
+// the resulting <root>/repositories.lock. When update is false, commits recorded
+// in an existing lock are honored and moved refs are not followed.
 func Run(root string, update bool, out io.Writer) error {
 	if out == nil {
 		out = io.Discard
 	}
 
-	repos, err := repository.Load(root)
+	decl, err := loader.LoadDeclarative(root)
 	if err != nil {
 		return err
 	}
@@ -27,8 +29,8 @@ func Run(root string, update bool, out io.Writer) error {
 		return err
 	}
 
-	names := make([]string, 0, len(repos.Repositories))
-	for name := range repos.Repositories {
+	names := make([]string, 0, len(decl.Config.Repositories))
+	for name := range decl.Config.Repositories {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -39,12 +41,13 @@ func Run(root string, update bool, out io.Writer) error {
 		Repositories: make(map[string]model.LockedRepository),
 	}
 
+	bundlePath := filepath.Join(root, loader.BundleFileName)
 	for _, name := range names {
-		repo := repos.Repositories[name]
+		repo := decl.Config.Repositories[name]
 		switch repo.Type {
 		case repository.TypeLocal:
 			if _, err := repository.ResolveLocal(root, repo.Path); err != nil {
-				return fmt.Errorf("repository %q: %w", name, err)
+				return fmt.Errorf("%s: repository %q: %w", bundlePath, name, err)
 			}
 			fmt.Fprintf(out, "repository %s: local %s\n", name, repo.Path)
 		case repository.TypeGit:
@@ -56,12 +59,12 @@ func Run(root string, update bool, out io.Writer) error {
 			}
 			entry, err := repository.Materialize(ctx, root, name, repo, locked, useLock)
 			if err != nil {
-				return fmt.Errorf("repository %q: %w", name, err)
+				return fmt.Errorf("%s: repository %q: %w", bundlePath, name, err)
 			}
 			next.Repositories[name] = entry
 			fmt.Fprintf(out, "repository %s: git %s\n", name, entry.Commit)
 		default:
-			return fmt.Errorf("repository %q: unsupported type %q", name, repo.Type)
+			return fmt.Errorf("%s: repository %q: unsupported type %q", bundlePath, name, repo.Type)
 		}
 	}
 

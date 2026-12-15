@@ -21,19 +21,70 @@ func writeTestFile(t *testing.T, path, content string) {
 	}
 }
 
-func TestLoadRejectsUnsupportedSchema(t *testing.T) {
-	root := t.TempDir()
-	writeTestFile(t, filepath.Join(root, "repositories.yaml"), "schema: 2\nrepositories: {}\n")
-	if _, err := Load(root); err == nil {
-		t.Fatal("expected unsupported schema error")
+func TestValidateRef(t *testing.T) {
+	cases := []struct {
+		ref  string
+		want bool
+	}{
+		{"HEAD", true},
+		{"v1", true},
+		{"", false},
+		{"-bad", false},
+		{"a..b", false},
+		{"/bad", false},
+		{"bad/", false},
+		{"bad.lock", false},
+		{"bad.", false},
+		{"main", true},
+	}
+	for _, tc := range cases {
+		got := ValidateRef(tc.ref) == nil
+		if got != tc.want {
+			t.Errorf("ValidateRef(%q) = %v, want %v", tc.ref, got, tc.want)
+		}
 	}
 }
 
-func TestLoadRejectsEscapingRepositoryName(t *testing.T) {
+func TestNormalizeRef(t *testing.T) {
+	if got := NormalizeRef(""); got != "HEAD" {
+		t.Fatalf("NormalizeRef(\"\") = %q, want HEAD", got)
+	}
+	if got := NormalizeRef("main"); got != "main" {
+		t.Fatalf("NormalizeRef(\"main\") = %q, want main", got)
+	}
+}
+
+func TestValidateName(t *testing.T) {
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"demo", true},
+		{"", false},
+		{".", false},
+		{"..", false},
+		{"../evil", false},
+		{"a/b", false},
+	}
+	for _, tc := range cases {
+		got := ValidateName(tc.name) == nil
+		if got != tc.want {
+			t.Errorf("ValidateName(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestLoadLockDefaults(t *testing.T) {
 	root := t.TempDir()
-	writeTestFile(t, filepath.Join(root, "repositories.yaml"), "schema: 1\nrepositories:\n  ../evil:\n    type: local\n    path: pkgs\n")
-	if _, err := Load(root); err == nil {
-		t.Fatal("expected escaping repository name error")
+	lock, ok, err := LoadLock(root)
+	if err != nil {
+		t.Fatalf("load lock: %v", err)
+	}
+	if ok {
+		t.Fatal("expected no lock file")
+	}
+	if lock.Repositories == nil {
+		t.Fatal("expected non-nil empty repositories map")
 	}
 }
 

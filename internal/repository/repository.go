@@ -18,108 +18,6 @@ const (
 	TypeGit   = "git"
 )
 
-// Load strictly reads and validates <root>/repositories.yaml.
-func Load(root string) (model.RepositoriesFile, error) {
-	path := filepath.Join(root, "repositories.yaml")
-	var file model.RepositoriesFile
-	if err := schema.DecodeFile(path, &file); err != nil {
-		return model.RepositoriesFile{}, err
-	}
-	if err := schema.RequireVersion(path, file.Schema, "repositories"); err != nil {
-		return model.RepositoriesFile{}, err
-	}
-	if err := validate(filepath.Base(path), file); err != nil {
-		return model.RepositoriesFile{}, err
-	}
-	return file, nil
-}
-
-func validate(path string, file model.RepositoriesFile) error {
-	for name, repo := range file.Repositories {
-		if err := ValidateName(name); err != nil {
-			return fmt.Errorf("%s: repository %q: %w", path, name, err)
-		}
-		switch repo.Type {
-		case TypeLocal:
-			if strings.TrimSpace(repo.Path) == "" {
-				return fmt.Errorf("%s: repository %q: local path is required", path, name)
-			}
-			if repo.URL != "" || repo.Ref != "" {
-				return fmt.Errorf("%s: repository %q: local repository must not set url or ref", path, name)
-			}
-		case TypeGit:
-			if strings.TrimSpace(repo.URL) == "" {
-				return fmt.Errorf("%s: repository %q: git url is required", path, name)
-			}
-			if repo.Path != "" {
-				return fmt.Errorf("%s: repository %q: git repository must not set path", path, name)
-			}
-			if err := validateRef(normalizeRef(repo.Ref)); err != nil {
-				return fmt.Errorf("%s: repository %q: %w", path, name, err)
-			}
-		default:
-			return fmt.Errorf("%s: repository %q: unsupported type %q (want %q or %q)", path, name, repo.Type, TypeLocal, TypeGit)
-		}
-	}
-	return nil
-}
-
-// ValidateName ensures a repository name is a single safe path component.
-func ValidateName(name string) error {
-	if name == "" {
-		return errors.New("name is empty")
-	}
-	if name == "." || name == ".." {
-		return fmt.Errorf("name %q is not a valid path component", name)
-	}
-	if strings.ContainsAny(name, `/\`) {
-		return fmt.Errorf("name %q must not contain path separators", name)
-	}
-	for _, r := range name {
-		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("name %q contains control characters", name)
-		}
-	}
-	return nil
-}
-
-func normalizeRef(ref string) string {
-	if ref == "" {
-		return "HEAD"
-	}
-	return ref
-}
-
-func validateRef(ref string) error {
-	if ref == "" {
-		return errors.New("ref is empty")
-	}
-	if ref == "HEAD" {
-		return nil
-	}
-	if ref[0] == '-' {
-		return fmt.Errorf("ref %q must not start with '-'", ref)
-	}
-	if strings.Contains(ref, "..") {
-		return fmt.Errorf("ref %q must not contain %q", ref, "..")
-	}
-	if strings.ContainsAny(ref, " ~^:?*[\\{}") {
-		return fmt.Errorf("ref %q contains invalid characters", ref)
-	}
-	if strings.HasPrefix(ref, "/") || strings.HasSuffix(ref, "/") || strings.Contains(ref, "//") {
-		return fmt.Errorf("ref %q has an invalid slash placement", ref)
-	}
-	if strings.HasSuffix(ref, ".") || strings.HasSuffix(ref, ".lock") {
-		return fmt.Errorf("ref %q has an invalid suffix", ref)
-	}
-	for _, r := range ref {
-		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("ref %q contains control characters", ref)
-		}
-	}
-	return nil
-}
-
 // PackageDir returns the materialization path for a git repository under
 // <root>/.packages/<name>, rejecting names that could escape.
 func PackageDir(root, name string) (string, error) {
@@ -184,14 +82,76 @@ func within(root, path string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel))
 }
 
+// ValidateName ensures a repository name is a single safe path component.
+func ValidateName(name string) error {
+	if name == "" {
+		return errors.New("name is empty")
+	}
+	if name == "." || name == ".." {
+		return fmt.Errorf("name %q is not a valid path component", name)
+	}
+	if strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("name %q must not contain path separators", name)
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("name %q contains control characters", name)
+		}
+	}
+	return nil
+}
+
+func normalizeRef(ref string) string {
+	if ref == "" {
+		return "HEAD"
+	}
+	return ref
+}
+
+func validateRef(ref string) error {
+	if ref == "" {
+		return errors.New("ref is empty")
+	}
+	if ref == "HEAD" {
+		return nil
+	}
+	if ref[0] == '-' {
+		return fmt.Errorf("ref %q must not start with '-'", ref)
+	}
+	if strings.Contains(ref, "..") {
+		return fmt.Errorf("ref %q must not contain %q", ref, "..")
+	}
+	if strings.ContainsAny(ref, " ~^:?*[\\{}") {
+		return fmt.Errorf("ref %q contains invalid characters", ref)
+	}
+	if strings.HasPrefix(ref, "/") || strings.HasSuffix(ref, "/") || strings.Contains(ref, "//") {
+		return fmt.Errorf("ref %q has an invalid slash placement", ref)
+	}
+	if strings.HasSuffix(ref, ".") || strings.HasSuffix(ref, ".lock") {
+		return fmt.Errorf("ref %q has an invalid suffix", ref)
+	}
+	for _, r := range ref {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("ref %q contains control characters", ref)
+		}
+	}
+	return nil
+}
+
+// ValidateRef validates a normalized repository ref string.
+func ValidateRef(ref string) error { return validateRef(ref) }
+
+// NormalizeRef returns the effective ref string, defaulting to HEAD.
+func NormalizeRef(ref string) string { return normalizeRef(ref) }
+
 // LoadLock reads <root>/repositories.lock when present. The boolean reports
-// whether the file existed.
+// whether the file existed. The returned map is never nil.
 func LoadLock(root string) (model.LockFile, bool, error) {
 	path := filepath.Join(root, "repositories.lock")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return model.LockFile{}, false, nil
+			return model.LockFile{Repositories: map[string]model.LockedRepository{}}, false, nil
 		}
 		return model.LockFile{}, false, fmt.Errorf("read %s: %w", path, err)
 	}

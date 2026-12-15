@@ -126,14 +126,13 @@ func (r *resolver) loadPackages() error {
 
 func (r *resolver) validateTargets() (map[string]model.Target, []string, error) {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
-	targetsPath := filepath.Join(r.bundle.Root, loader.TargetsFileName)
-	if len(r.bundle.Config.Targets) == 0 {
+	targets := r.bundle.Config.Targets
+	if len(targets) == 0 {
 		return nil, nil, fmt.Errorf("%s: targets must not be empty", bundlePath)
 	}
-	targets := make(map[string]model.Target, len(r.bundle.Config.Targets))
-	order := make([]string, 0, len(r.bundle.Config.Targets))
+	order := make([]string, 0, len(targets))
 	seen := map[string]bool{}
-	for _, name := range r.bundle.Config.Targets {
+	for _, name := range sortedTargetNames(targets) {
 		if !loader.ValidName(name) {
 			return nil, nil, fmt.Errorf("%s: invalid target name %q", bundlePath, name)
 		}
@@ -141,20 +140,20 @@ func (r *resolver) validateTargets() (map[string]model.Target, []string, error) 
 			return nil, nil, fmt.Errorf("%s: duplicate target %q", bundlePath, name)
 		}
 		seen[name] = true
-		t, ok := r.bundle.Targets.Targets[name]
+		t, ok := targets[name]
 		if !ok {
-			return nil, nil, fmt.Errorf("%s: target %q is not defined", targetsPath, name)
+			return nil, nil, fmt.Errorf("%s: target %q is not defined", bundlePath, name)
 		}
 		if strings.TrimSpace(t.Platform) == "" {
-			return nil, nil, fmt.Errorf("%s: target %q is missing platform", targetsPath, name)
+			return nil, nil, fmt.Errorf("%s: target %q is missing platform", bundlePath, name)
 		}
-		baseImage, err := loader.Expand(t.BaseImage, r.bundle.Values)
+		baseImage, err := loader.Expand(t.BaseImage, r.bundle.ExpansionValues())
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s: target %q base_image: %w", targetsPath, name, err)
+			return nil, nil, fmt.Errorf("%s: target %q base_image: %w", bundlePath, name, err)
 		}
 		baseImage = strings.TrimSpace(baseImage)
 		if baseImage == "" {
-			return nil, nil, fmt.Errorf("%s: target %q is missing base_image", targetsPath, name)
+			return nil, nil, fmt.Errorf("%s: target %q is missing base_image", bundlePath, name)
 		}
 		t.BaseImage = baseImage
 		targets[name] = t
@@ -164,14 +163,19 @@ func (r *resolver) validateTargets() (map[string]model.Target, []string, error) 
 	if defaultTarget == "" {
 		return nil, nil, fmt.Errorf("%s: default_target is required", bundlePath)
 	}
-	if !seen[defaultTarget] {
-		if _, ok := r.bundle.Targets.Targets[defaultTarget]; !ok {
-			return nil, nil, fmt.Errorf("%s: default_target %q is not defined", targetsPath, defaultTarget)
-		}
-		return nil, nil, fmt.Errorf("%s: default_target %q is not an enabled target", bundlePath, defaultTarget)
+	if _, ok := targets[defaultTarget]; !ok {
+		return nil, nil, fmt.Errorf("%s: default_target %q is not defined", bundlePath, defaultTarget)
 	}
-	sort.Strings(order)
 	return targets, order, nil
+}
+
+func sortedTargetNames(targets map[string]model.Target) []string {
+	names := make([]string, 0, len(targets))
+	for name := range targets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func (r *resolver) buildNodes(targets map[string]model.Target, targetOrder []string) (map[string]*model.Node, error) {

@@ -98,7 +98,7 @@ func TestRunDoesNotWriteLockOnFailure(t *testing.T) {
 	root := t.TempDir()
 	existing := "schema: 1\nrepositories:\n  old:\n    source: example\n    ref: v1\n    commit: abcdef0\n"
 	writeTestFile(t, filepath.Join(root, "repositories.lock"), existing)
-	writeTestFile(t, filepath.Join(root, "repositories.yaml"), "schema: 1\nrepositories:\n  bad:\n    type: git\n    url: /nonexistent/repository\n    ref: HEAD\n")
+	writeTestFile(t, filepath.Join(root, "bundle.yaml"), "schema: 1\ndefault_target: debian\ntargets: {}\nrepositories:\n  bad:\n    type: git\n    url: /nonexistent/repository\n    ref: HEAD\nvariables: []\n")
 
 	if err := Run(root, false, io.Discard); err == nil {
 		t.Fatal("expected git materialization failure")
@@ -119,8 +119,8 @@ func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
 	moveTag(t, r, "v1", first)
 
 	root := t.TempDir()
-	writeTestFile(t, filepath.Join(root, "repositories.yaml"),
-		"schema: 1\nrepositories:\n  demo:\n    type: git\n    url: \""+src+"\"\n    ref: v1\n")
+	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
+		"schema: 1\ndefault_target: debian\ntargets: {}\nrepositories:\n  demo:\n    type: git\n    url: \""+src+"\"\n    ref: v1\nvariables: []\n")
 
 	if err := Run(root, false, io.Discard); err != nil {
 		t.Fatalf("initial run: %v", err)
@@ -169,8 +169,8 @@ func TestRunWithoutGitInPath(t *testing.T) {
 	commitFile(t, r, src, "one\n", "one")
 
 	root := t.TempDir()
-	writeTestFile(t, filepath.Join(root, "repositories.yaml"),
-		"schema: 1\nrepositories:\n  demo:\n    type: git\n    url: \"file://"+src+"\"\n    ref: HEAD\n")
+	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
+		"schema: 1\ndefault_target: debian\ntargets: {}\nrepositories:\n  demo:\n    type: git\n    url: \"file://"+src+"\"\n    ref: HEAD\nvariables: []\n")
 
 	if err := Run(root, false, io.Discard); err != nil {
 		t.Fatalf("run without git on PATH: %v", err)

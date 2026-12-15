@@ -8,15 +8,13 @@ import (
 	"strings"
 
 	"github.com/toliak/klepkg/internal/model"
+	"github.com/toliak/klepkg/internal/repository"
 	"github.com/toliak/klepkg/internal/schema"
 )
 
 const (
 	BundleFileName        = "bundle.yaml"
-	TargetsFileName       = "targets.yaml"
-	RepositoriesFileName  = "repositories.yaml"
 	LockFileName          = "repositories.lock"
-	ConfigureFileName     = "configure.yaml"
 	BundleStateDir        = ".bundle"
 	ConfigValuesFileName  = "config.yaml"
 	ConfigSecretsFileName = "config.secrets"
@@ -29,11 +27,8 @@ const (
 type Bundle struct {
 	Root string
 
-	Config       model.Bundle
-	Targets      model.TargetsFile
-	Repositories model.RepositoriesFile
-	Lock         model.LockFile
-	Configure    model.ConfigureFile
+	Config model.Bundle
+	Lock   model.LockFile
 
 	// Values holds resolved non-secret and secret configuration values keyed by
 	// variable name. Secret values are never included in error messages.
@@ -41,8 +36,11 @@ type Bundle struct {
 	Variables map[string]model.Variable
 }
 
-// Load reads and strictly validates the bundle-level files under root.
-func Load(root string) (*Bundle, error) {
+// LoadDeclarative strictly decodes and validates the human-authored
+// bundle.yaml. It does not read repositories.lock or .bundle state, so it is
+// usable before the lock exists (init) and before configuration is collected
+// (configure).
+func LoadDeclarative(root string) (*Bundle, error) {
 	root = filepath.Clean(root)
 	b := &Bundle{Root: root}
 
@@ -54,25 +52,70 @@ func Load(root string) (*Bundle, error) {
 		return nil, err
 	}
 
-	targetsPath := filepath.Join(root, TargetsFileName)
-	if err := schema.DecodeFile(targetsPath, &b.Targets); err != nil {
+	if err := validateRepositories(b.Config.Repositories, bundlePath); err != nil {
 		return nil, err
 	}
-	if err := schema.RequireVersion(targetsPath, b.Targets.Schema, "targets"); err != nil {
+	if err := validateTargets(b.Config.Targets, bundlePath); err != nil {
 		return nil, err
 	}
-
-	reposPath := filepath.Join(root, RepositoriesFileName)
-	if err := schema.DecodeFile(reposPath, &b.Repositories); err != nil {
-		return nil, err
-	}
-	if err := schema.RequireVersion(reposPath, b.Repositories.Schema, "repositories"); err != nil {
-		return nil, err
-	}
-	for name := range b.Repositories.Repositories {
-		if !ValidName(name) {
-			return nil, fmt.Errorf("%s: invalid repository name %q", reposPath, name)
+	for _, variable := range b.Config.Variables {
+		if _, err := schema.ValidateVariable(variable, "bundle.yaml"); err != nil {
+			return nil, err
 		}
+	}
+	if err := schema.ValidateVariableNames(b.Config.Variables); err != nil {
+		return nil, fmt.Errorf("bundle.yaml: %w", err)
+	}
+	return b, nil
+}
+
+func validateRepositories(repos map[string]model.Repository, bundlePath string) error {
+	for name, repo := range repos {
+		if !ValidName(name) {
+			return fmt.Errorf("%s: invalid repository name %q", bundlePath, name)
+		}
+		switch repo.Type {
+		case repository.TypeLocal:
+			if strings.TrimSpace(repo.Path) == "" {
+				return fmt.Errorf("%s: repository %q is missing path", bundlePath, name)
+			}
+			if repo.URL != "" || repo.Ref != "" {
+				return fmt.Errorf("%s: repository %q: local repository must not set url or ref", bundlePath, name)
+			}
+		case repository.TypeGit:
+			if strings.TrimSpace(repo.URL) == "" {
+				return fmt.Errorf("%s: repository %q: git url is required", bundlePath, name)
+			}
+			if repo.Path != "" {
+				return fmt.Errorf("%s: repository %q: git repository must not set path", bundlePath, name)
+			}
+			if err := repository.ValidateRef(repository.NormalizeRef(repo.Ref)); err != nil {
+				return fmt.Errorf("%s: repository %q: %w", bundlePath, name, err)
+			}
+		default:
+			return fmt.Errorf("%s: repository %q: unsupported type %q (want %q or %q)", bundlePath, name, repo.Type, repository.TypeLocal, repository.TypeGit)
+		}
+	}
+	return nil
+}
+
+func validateTargets(targets map[string]model.Target, bundlePath string) error {
+	for name, target := range targets {
+		if !ValidName(name) {
+			return fmt.Errorf("%s: invalid target name %q", bundlePath, name)
+		}
+		if strings.TrimSpace(target.Platform) == "" {
+			return fmt.Errorf("%s: target %q is missing platform", bundlePath, name)
+		}
+	}
+	return nil
+}
+
+// Load reads and strictly validates the bundle-level files under root.
+func Load(root string) (*Bundle, error) {
+	b, err := LoadDeclarative(root)
+	if err != nil {
+		return nil, err
 	}
 
 	lockPath := filepath.Join(root, LockFileName)
@@ -83,19 +126,12 @@ func Load(root string) (*Bundle, error) {
 		return nil, err
 	}
 
-	configurePath := filepath.Join(root, ConfigureFileName)
-	if err := schema.DecodeFile(configurePath, &b.Configure); err != nil {
-		return nil, err
-	}
-	if err := schema.RequireVersion(configurePath, b.Configure.Schema, "configure"); err != nil {
-		return nil, err
-	}
-
+	bundlePath := filepath.Join(root, BundleFileName)
 	values, err := loadConfigValues(root)
 	if err != nil {
 		return nil, err
 	}
-	vars, err := resolveVariables(configurePath, b.Configure, values)
+	vars, err := resolveVariables(bundlePath, b.Config.Variables, values)
 	if err != nil {
 		return nil, err
 	}
@@ -138,26 +174,40 @@ func loadConfigValues(root string) (map[string]string, error) {
 	return values, nil
 }
 
-func resolveVariables(configurePath string, cfg model.ConfigureFile, values map[string]string) (map[string]model.Variable, error) {
-	vars := make(map[string]model.Variable, len(cfg.Variables))
-	for _, v := range cfg.Variables {
+func resolveVariables(bundlePath string, variables []model.Variable, values map[string]string) (map[string]model.Variable, error) {
+	vars := make(map[string]model.Variable, len(variables))
+	for _, v := range variables {
 		if !ValidName(v.Name) {
-			return nil, fmt.Errorf("%s: invalid variable name %q", configurePath, v.Name)
+			return nil, fmt.Errorf("%s: invalid variable name %q", bundlePath, v.Name)
 		}
 		if _, dup := vars[v.Name]; dup {
-			return nil, fmt.Errorf("%s: duplicate variable %q", configurePath, v.Name)
+			return nil, fmt.Errorf("%s: duplicate variable %q", bundlePath, v.Name)
 		}
 		vars[v.Name] = v
 	}
-	for _, v := range cfg.Variables {
+	for _, v := range variables {
 		if _, ok := values[v.Name]; !ok && v.Default != "" {
 			values[v.Name] = v.Default
 		}
 		if v.Required && values[v.Name] == "" {
-			return nil, fmt.Errorf("%s: required variable %q has no value", configurePath, v.Name)
+			return nil, fmt.Errorf("%s: required variable %q has no value", bundlePath, v.Name)
 		}
 	}
 	return vars, nil
+}
+
+// ExpansionValues returns the configured values eligible for ${VAR} expansion
+// in bundle files. Secret-typed variables are excluded so their values cannot
+// flow into generated build files.
+func (b *Bundle) ExpansionValues() map[string]string {
+	values := make(map[string]string, len(b.Values))
+	for name, value := range b.Values {
+		if b.Variables[name].Type == "secret" {
+			continue
+		}
+		values[name] = value
+	}
+	return values
 }
 
 // RepositoryPath returns the on-disk directory that holds a repository's
@@ -165,22 +215,22 @@ func resolveVariables(configurePath string, cfg model.ConfigureFile, values map[
 // not escape it. Git repositories are read from the initialized workspace and
 // must have a lock entry with a non-empty commit.
 func (b *Bundle) RepositoryPath(name string) (string, error) {
-	reposPath := filepath.Join(b.Root, RepositoriesFileName)
+	bundlePath := filepath.Join(b.Root, BundleFileName)
 	if !ValidName(name) {
-		return "", fmt.Errorf("%s: invalid repository name %q", reposPath, name)
+		return "", fmt.Errorf("%s: invalid repository name %q", bundlePath, name)
 	}
-	repo, ok := b.Repositories.Repositories[name]
+	repo, ok := b.Config.Repositories[name]
 	if !ok {
-		return "", fmt.Errorf("%s: repository %q is not defined", reposPath, name)
+		return "", fmt.Errorf("%s: repository %q is not defined", bundlePath, name)
 	}
 	switch repo.Type {
 	case "local":
 		if repo.Path == "" {
-			return "", fmt.Errorf("%s: repository %q is missing path", reposPath, name)
+			return "", fmt.Errorf("%s: repository %q is missing path", bundlePath, name)
 		}
 		dir, err := resolveWithin(b.Root, repo.Path)
 		if err != nil {
-			return "", fmt.Errorf("%s: repository %q: %w", reposPath, name, err)
+			return "", fmt.Errorf("%s: repository %q: %w", bundlePath, name, err)
 		}
 		return requireDir(dir, fmt.Sprintf("repository %q", name))
 	case "git":
@@ -195,7 +245,7 @@ func (b *Bundle) RepositoryPath(name string) (string, error) {
 		dir := filepath.Join(b.Root, ExternalReposDir, name)
 		return requireDir(dir, fmt.Sprintf("git repository %q", name))
 	default:
-		return "", fmt.Errorf("%s: repository %q has invalid type %q", reposPath, name, repo.Type)
+		return "", fmt.Errorf("%s: repository %q has invalid type %q", bundlePath, name, repo.Type)
 	}
 }
 

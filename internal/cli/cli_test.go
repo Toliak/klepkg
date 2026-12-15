@@ -14,9 +14,9 @@ func TestInitDoesNotCreateConfiguration(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "packages"), 0o755); err != nil {
 		t.Fatalf("create packages directory: %v", err)
 	}
-	repositories := "schema: 1\nrepositories:\n  packages:\n    type: local\n    path: packages\n"
-	if err := os.WriteFile(filepath.Join(root, "repositories.yaml"), []byte(repositories), 0o644); err != nil {
-		t.Fatalf("write repositories.yaml: %v", err)
+	bundle := "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  packages:\n    type: local\n    path: packages\nvariables: []\n"
+	if err := os.WriteFile(filepath.Join(root, "bundle.yaml"), []byte(bundle), 0o644); err != nil {
+		t.Fatalf("write bundle.yaml: %v", err)
 	}
 
 	var stdout, stderr bytes.Buffer

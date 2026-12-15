@@ -7,26 +7,19 @@ const (
 	OutputModeRaw     = "raw"
 )
 
+// Bundle is the single declarative bundle configuration.
 type Bundle struct {
-	Schema        int      `yaml:"schema"`
-	DefaultTarget string   `yaml:"default_target"`
-	Packages      []string `yaml:"packages"`
-	Targets       []string `yaml:"targets"`
-}
-
-type TargetsFile struct {
-	Schema  int               `yaml:"schema"`
-	Targets map[string]Target `yaml:"targets"`
+	Schema        int                   `yaml:"schema"`
+	DefaultTarget string                `yaml:"default_target"`
+	Packages      []string              `yaml:"packages"`
+	Targets       map[string]Target     `yaml:"targets"`
+	Repositories  map[string]Repository `yaml:"repositories"`
+	Variables     []Variable            `yaml:"variables"`
 }
 
 type Target struct {
 	Platform  string `yaml:"platform"`
 	BaseImage string `yaml:"base_image"`
-}
-
-type RepositoriesFile struct {
-	Schema       int                   `yaml:"schema"`
-	Repositories map[string]Repository `yaml:"repositories"`
 }
 
 type Repository struct {
@@ -45,11 +38,6 @@ type LockedRepository struct {
 	Source string `yaml:"source"`
 	Ref    string `yaml:"ref"`
 	Commit string `yaml:"commit"`
-}
-
-type ConfigureFile struct {
-	Schema    int        `yaml:"schema"`
-	Variables []Variable `yaml:"variables"`
 }
 
 type Variable struct {

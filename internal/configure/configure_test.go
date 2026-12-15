@@ -2,12 +2,15 @@ package configure
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+const defaultBundleSkeleton = "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    type: local\n    path: packages\n%s\n"
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
@@ -19,9 +22,9 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-func writeConfigure(t *testing.T, root, body string) {
+func writeBundle(t *testing.T, root, variablesBody string) {
 	t.Helper()
-	writeFile(t, filepath.Join(root, "configure.yaml"), body)
+	writeFile(t, filepath.Join(root, "bundle.yaml"), fmt.Sprintf(defaultBundleSkeleton, variablesBody))
 }
 
 func TestRunRejectsBadDefinitions(t *testing.T) {
@@ -29,19 +32,19 @@ func TestRunRejectsBadDefinitions(t *testing.T) {
 		name string
 		body string
 	}{
-		{"unknown field", "schema: 1\nvariables: []\nextra: true\n"},
-		{"unsupported schema", "schema: 2\nvariables: []\n"},
-		{"empty name", "schema: 1\nvariables:\n  - name: ''\n    type: string\n"},
-		{"duplicate name", "schema: 1\nvariables:\n  - name: A\n    type: string\n  - name: A\n    type: string\n"},
-		{"unsupported type", "schema: 1\nvariables:\n  - name: A\n    type: number\n"},
-		{"empty enum", "schema: 1\nvariables:\n  - name: A\n    type: enum\n    enum: []\n"},
-		{"invalid regex", "schema: 1\nvariables:\n  - name: A\n    type: string\n    validation: '['\n"},
+		{"unknown field", "variables: []\nextra: true\n"},
+		{"unsupported schema", "variables: []\nschema: 2\n"},
+		{"empty name", "variables:\n  - name: ''\n    type: string\n"},
+		{"duplicate name", "variables:\n  - name: A\n    type: string\n  - name: A\n    type: string\n"},
+		{"unsupported type", "variables:\n  - name: A\n    type: number\n"},
+		{"empty enum", "variables:\n  - name: A\n    type: enum\n    enum: []\n"},
+		{"invalid regex", "variables:\n  - name: A\n    type: string\n    validation: '['\n"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeConfigure(t, root, tc.body)
+			writeBundle(t, root, tc.body)
 			if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err == nil {
 				t.Fatal("expected error")
 			}
@@ -51,7 +54,7 @@ func TestRunRejectsBadDefinitions(t *testing.T) {
 
 func TestRunRequiredMissing(t *testing.T) {
 	root := t.TempDir()
-	writeConfigure(t, root, "schema: 1\nvariables:\n  - name: TOKEN\n    type: string\n    required: true\n")
+	writeBundle(t, root, "variables:\n  - name: TOKEN\n    type: string\n    required: true\n")
 
 	err := Run(Options{Root: root, Defaults: true, Output: io.Discard})
 	if err == nil {
@@ -60,7 +63,7 @@ func TestRunRequiredMissing(t *testing.T) {
 	if !strings.Contains(err.Error(), "TOKEN") {
 		t.Fatalf("error should name the variable: %v", err)
 	}
-	if !strings.Contains(err.Error(), "configure.yaml") {
+	if !strings.Contains(err.Error(), "bundle.yaml") {
 		t.Fatalf("error should name the file: %v", err)
 	}
 }
@@ -68,22 +71,22 @@ func TestRunRequiredMissing(t *testing.T) {
 func TestRunInvalidValues(t *testing.T) {
 	cases := []struct {
 		name      string
-		configure string
+		bundleVar string
 		answer    string
 	}{
 		{
 			name:      "enum",
-			configure: "schema: 1\nvariables:\n  - name: MODE\n    type: enum\n    enum: [a, b]\n",
+			bundleVar: "variables:\n  - name: MODE\n    type: enum\n    enum: [a, b]\n",
 			answer:    "MODE: c\n",
 		},
 		{
 			name:      "regex",
-			configure: "schema: 1\nvariables:\n  - name: PORT\n    type: string\n    validation: '^[0-9]+$'\n",
+			bundleVar: "variables:\n  - name: PORT\n    type: string\n    validation: '^[0-9]+$'\n",
 			answer:    "PORT: abc\n",
 		},
 		{
 			name:      "bool",
-			configure: "schema: 1\nvariables:\n  - name: FLAG\n    type: bool\n",
+			bundleVar: "variables:\n  - name: FLAG\n    type: bool\n",
 			answer:    "FLAG: maybe\n",
 		},
 	}
@@ -91,7 +94,7 @@ func TestRunInvalidValues(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeConfigure(t, root, tc.configure)
+			writeBundle(t, root, tc.bundleVar)
 			answers := filepath.Join(root, "answers.yaml")
 			writeFile(t, answers, tc.answer)
 
@@ -99,7 +102,7 @@ func TestRunInvalidValues(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected error")
 			}
-			if !strings.Contains(err.Error(), "configure.yaml") {
+			if !strings.Contains(err.Error(), "bundle.yaml") {
 				t.Fatalf("error should name the file: %v", err)
 			}
 		})
@@ -108,7 +111,7 @@ func TestRunInvalidValues(t *testing.T) {
 
 func TestRunRejectsUnknownAnswer(t *testing.T) {
 	root := t.TempDir()
-	writeConfigure(t, root, "schema: 1\nvariables:\n  - name: A\n    type: string\n")
+	writeBundle(t, root, "variables:\n  - name: A\n    type: string\n")
 	answers := filepath.Join(root, "answers.yaml")
 	writeFile(t, answers, "B: value\n")
 
@@ -123,7 +126,7 @@ func TestRunRejectsUnknownAnswer(t *testing.T) {
 
 func TestRunKeepsSecretsSeparate(t *testing.T) {
 	root := t.TempDir()
-	writeConfigure(t, root, "schema: 1\nvariables:\n  - name: USER\n    type: string\n  - name: TOKEN\n    type: secret\n")
+	writeBundle(t, root, "variables:\n  - name: USER\n    type: string\n  - name: TOKEN\n    type: secret\n")
 	t.Setenv("KLEPKG_USER", "alice")
 	t.Setenv("KLEPKG_TOKEN", "s3cr3t")
 
@@ -161,7 +164,7 @@ func TestRunKeepsSecretsSeparate(t *testing.T) {
 
 func TestRunSkipsSecretsFileWhenUnused(t *testing.T) {
 	root := t.TempDir()
-	writeConfigure(t, root, "schema: 1\nvariables:\n  - name: USER\n    type: string\n")
+	writeBundle(t, root, "variables:\n  - name: USER\n    type: string\n")
 	t.Setenv("KLEPKG_USER", "alice")
 
 	if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err != nil {
@@ -174,7 +177,7 @@ func TestRunSkipsSecretsFileWhenUnused(t *testing.T) {
 
 func TestInteractiveSecretIsNotEchoed(t *testing.T) {
 	root := t.TempDir()
-	writeConfigure(t, root, "schema: 1\nvariables:\n  - name: TOKEN\n    type: secret\n")
+	writeBundle(t, root, "variables:\n  - name: TOKEN\n    type: secret\n")
 
 	var output bytes.Buffer
 	if err := Run(Options{Root: root, Input: strings.NewReader("hunter2\n"), Output: &output}); err != nil {

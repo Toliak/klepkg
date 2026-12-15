@@ -26,20 +26,21 @@ a temporary file and leaves the previous Makefile untouched on failure.
 
 ## Bundle files
 
-- `bundle.yaml` — package references, enabled targets, default target
+- `bundle.yaml` — single declarative configuration: package references, `targets`
+  (platform and pinned base image), `repositories`, default target, and
+  `variables` (environment-variable definitions, no secret values)
+- `repositories.lock` — resolved external repository revisions
 - `klepkgw` — stable wrapper copy; canonical source at `wrapper/klepkgw`
 - `klepkgw.conf` — shell-compatible tool version, release URL, and per-architecture hashes
 - `.tool/klepkg` — ignored downloaded tool
-- `targets.yaml` — platform and pinned base image per target
-- `repositories.yaml` / `repositories.lock` — external package repositories
-- `configure.yaml` — environment-variable definitions (no secret values)
 - `packages/` — optional bundle-local packages
 
 `bundle.yaml` `packages` is the exhaustive set of packages in the build plan.
 Build dependencies are not selected automatically: every transitive dependency
 must also be listed. Packages present in a repository but omitted from the bundle
-are ignored. `repositories.yaml` and `repositories.lock` describe repository
-sources and revisions, not package membership.
+are ignored. `bundle.yaml`'s `repositories` section and `repositories.lock`
+describe repository sources and revisions, not package membership. Every target
+defined under `targets` is enabled; `default_target` must name one of them.
 
 A package contains `INFO.yaml`, optional `ARG.yaml`, a `Containerfile` or
 target-specific Containerfiles, and optional `overlay/`. Outputs are normally
