@@ -60,16 +60,20 @@ jobs:
         run: uv python install 3.13
 
       - name: Sync test environment
+        working-directory: test
         run: uv sync --locked
 
       - name: Lint
+        working-directory: test
         run: uv run --locked ruff check .
 
       - name: Format check
+        working-directory: test
         run: uv run --locked ruff format --check .
 
       - name: End-to-end tests
+        working-directory: test
         env:
           KLEPKG_E2E: "1"
           KLEPKG_BIN: ${{ github.workspace }}/dist/klepkg-test-linux-amd64
-        run: uv run --locked pytest test/e2e -v
+        run: uv run --locked pytest e2e -v

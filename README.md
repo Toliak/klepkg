@@ -66,12 +66,15 @@ or `wget`, Make, Podman, GNU tar with zstd support, zstd, and for the end-to-end
 suite `uv` with Python 3.13. No Git CLI is required: repository materialization
 uses pure-Go go-git.
 
+The Python test environment is defined by `test/pyproject.toml` and
+`test/uv.lock`; run `uv` from `test/` (or use `uv --directory test`).
+
 ```sh
 go vet ./...
 go test ./...
-uv sync --locked
-uv run --locked ruff check .
-uv run --locked ruff format --check .
+uv --directory test sync --locked
+uv --directory test run --locked ruff check .
+uv --directory test run --locked ruff format --check .
 ```
 
 The end-to-end suite is a black-box pytest harness that drives a prebuilt
@@ -79,7 +82,7 @@ The end-to-end suite is a black-box pytest harness that drives a prebuilt
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/klepkg-test-linux-amd64 ./cmd/klepkg
-KLEPKG_E2E=1 KLEPKG_BIN="$PWD/dist/klepkg-test-linux-amd64" uv run --locked pytest test/e2e -v
+KLEPKG_E2E=1 KLEPKG_BIN="$PWD/dist/klepkg-test-linux-amd64" uv --directory test run --locked pytest e2e -v
 ```
 
 The fixture covers multiple targets, dependency chains, multiple artifacts, raw

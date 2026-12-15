@@ -15,7 +15,7 @@ dev = [
 package = false
 
 [tool.pytest.ini_options]
-testpaths = ["test/e2e"]
+testpaths = ["e2e"]
 addopts = "-ra --strict-config --strict-markers"
 markers = [
     "e2e: black-box end-to-end test requiring a prebuilt klepkg binary, Podman, and network access",
