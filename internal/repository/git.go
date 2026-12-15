@@ -10,16 +10,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/go-git/go-billy/v5/osfs"
-	git "github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/config"
-	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/cache"
-	"github.com/go-git/go-git/v5/plumbing/storer"
-	"github.com/go-git/go-git/v5/plumbing/transport"
-	"github.com/go-git/go-git/v5/plumbing/transport/client"
-	"github.com/go-git/go-git/v5/plumbing/transport/server"
-	"github.com/go-git/go-git/v5/storage/filesystem"
+	git "github.com/go-git/go-git/v6"
+	"github.com/go-git/go-git/v6/config"
+	"github.com/go-git/go-git/v6/plumbing"
 
 	"github.com/toliak/klepkg/internal/model"
 )
@@ -28,26 +21,6 @@ var (
 	commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 	credentialURL = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
 )
-
-func init() {
-	client.InstallProtocol("file", server.NewClient(localLoader{}))
-}
-
-// localLoader serves local repositories with go-git's in-process server, so
-// file:// and absolute-path endpoints never need git-upload-pack on the host.
-type localLoader struct{}
-
-func (localLoader) Load(ep *transport.Endpoint) (storer.Storer, error) {
-	path := ep.Path
-	if info, err := os.Stat(filepath.Join(path, ".git")); err == nil && info.IsDir() {
-		path = filepath.Join(path, ".git")
-	}
-	fs := osfs.New(path)
-	if _, err := fs.Stat("config"); err != nil {
-		return nil, transport.ErrRepositoryNotFound
-	}
-	return filesystem.NewStorage(fs, cache.NewObjectLRUDefault()), nil
-}
 
 // Materialize makes a git repository available under <root>/.packages/<name>
 // and checks out the requested or locked revision. When useLock is set the
@@ -119,7 +92,7 @@ func ensureClone(ctx context.Context, dir, url string) error {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return fmt.Errorf("create %s: %w", filepath.Dir(dir), err)
 		}
-		if _, err := git.PlainCloneContext(contextOf(ctx), dir, false, &git.CloneOptions{
+		if _, err := git.PlainCloneContext(contextOf(ctx), dir, &git.CloneOptions{
 			URL:        transportURL(url),
 			RemoteName: git.DefaultRemoteName,
 			NoCheckout: true,
@@ -195,7 +168,7 @@ func fetchCommit(ctx context.Context, dir, url, commit string) error {
 	if err != nil {
 		return sanitized("fetch commit", url, err)
 	}
-	if len(commit) == 40 {
+	if len(commit) == 40 || len(commit) == 64 {
 		err := r.FetchContext(contextOf(ctx), &git.FetchOptions{
 			RemoteName: git.DefaultRemoteName,
 			RefSpecs:   []config.RefSpec{config.RefSpec("+" + commit + ":refs/klepkg/fetch/" + commit)},
@@ -244,7 +217,7 @@ func setOriginHead(ctx context.Context, dir, url string) error {
 		return fmt.Errorf("origin HEAD is not advertised")
 	}
 	for _, ref := range refs {
-		if !ref.Name().IsBranch() || ref.Hash() != head {
+		if !ref.Name().IsBranch() || !ref.Hash().Equal(head) {
 			continue
 		}
 		branch := strings.TrimPrefix(string(ref.Name()), "refs/heads/")

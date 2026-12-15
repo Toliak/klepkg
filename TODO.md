@@ -52,7 +52,7 @@ Settled decisions:
 
 ## Commands
 
-- [x] `init`: the bundle wrapper `klepkgw` lazily downloads/verifies `.tool/klepkg` (pinned SHA-256 in `klepkgw.conf`) and invokes it directly on the host — no bootstrap container or root Makefile. `klepkg init` owns repository materialization and lock creation using pure-Go go-git (no Git CLI). Configuration is a separate explicit step; `init` is the only `klepkg` command that may materialize repositories over the network, while wrapper tool acquisition is lazy for all `klepkg:*` commands (§16, items 1-2).
+- [x] `init`: the bundle wrapper `klepkgw` lazily downloads/verifies `.tool/klepkg` (pinned SHA-256 in `klepkgw.conf`) and invokes it directly on the host — no bootstrap container or root Makefile. `klepkg init` owns repository materialization and lock creation using pure-Go go-git v6 (no Git CLI), supporting both SHA-1 and SHA-256 repositories. Configuration is a separate explicit step; `init` is the only `klepkg` command that may materialize repositories over the network, while wrapper tool acquisition is lazy for all `klepkg:*` commands (§16, items 1-2).
 - [x] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [x] `check`: read-only, offline, no Podman, no writes.
 - [x] `generate`: run exactly the same validation, then emit the Makefile; offline, no Podman, no Make, no builds.

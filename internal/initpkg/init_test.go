@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	git "github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/object"
+	git "github.com/go-git/go-git/v6"
+	"github.com/go-git/go-git/v6/plumbing"
+	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
+	"github.com/go-git/go-git/v6/plumbing/object"
 	"gopkg.in/yaml.v3"
 
 	"github.com/toliak/klepkg/internal/model"
@@ -28,9 +29,15 @@ func writeTestFile(t *testing.T, path, content string) {
 
 func initRepo(t *testing.T, dir string) *git.Repository {
 	t.Helper()
-	r, err := git.PlainInitWithOptions(dir, &git.PlainInitOptions{
-		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName("main")},
-	})
+	return initRepoWithFormat(t, dir, formatcfg.SHA1)
+}
+
+func initRepoWithFormat(t *testing.T, dir string, objectFormat formatcfg.ObjectFormat) *git.Repository {
+	t.Helper()
+	r, err := git.PlainInit(dir, false,
+		git.WithDefaultBranch(plumbing.NewBranchReferenceName("main")),
+		git.WithObjectFormat(objectFormat),
+	)
 	if err != nil {
 		t.Fatalf("init %s: %v", dir, err)
 	}
@@ -157,6 +164,79 @@ func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
 	}
 	if got := readLock(t, root).Repositories["demo"].Commit; got != second.String() {
 		t.Fatalf("update run lock = %s, want %s", got, second.String())
+	}
+}
+
+func TestRunMaterializesSHA256Repository(t *testing.T) {
+	for _, scheme := range []string{"path", "file"} {
+		t.Run(scheme, func(t *testing.T) {
+			src := t.TempDir()
+			r := initRepoWithFormat(t, src, formatcfg.SHA256)
+			first := commitFile(t, r, src, "one\n", "one")
+			moveTag(t, r, "v1", first)
+			if len(first.String()) != 64 {
+				t.Fatalf("source commit %s is not a SHA-256 hash", first)
+			}
+
+			repoURL := src
+			if scheme == "file" {
+				repoURL = "file://" + src
+			}
+			root := t.TempDir()
+			writeTestFile(t, filepath.Join(root, "bundle.yaml"),
+				"schema: 1\ndefault_target: debian\ntargets: {}\nrepositories:\n  demo:\n    type: git\n    url: \""+repoURL+"\"\n    ref: v1\nvariables: []\n")
+
+			if err := Run(root, false, io.Discard); err != nil {
+				t.Fatalf("initial run: %v", err)
+			}
+			checkout := filepath.Join(root, ".packages", "demo")
+			if got := headCommit(t, checkout); got != first.String() {
+				t.Fatalf("initial checkout = %s, want %s", got, first.String())
+			}
+			if got := readLock(t, root).Repositories["demo"].Commit; got != first.String() {
+				t.Fatalf("initial lock = %s, want %s", got, first.String())
+			}
+			got, err := os.ReadFile(filepath.Join(checkout, "file.txt"))
+			if err != nil {
+				t.Fatalf("read checkout: %v", err)
+			}
+			if string(got) != "one\n" {
+				t.Fatalf("checkout content = %q, want %q", got, "one\n")
+			}
+
+			second := commitFile(t, r, src, "two\n", "two")
+			moveTag(t, r, "v1", second)
+			if second == first {
+				t.Fatal("source commit did not advance")
+			}
+
+			if err := Run(root, false, io.Discard); err != nil {
+				t.Fatalf("locked run: %v", err)
+			}
+			if got := headCommit(t, checkout); got != first.String() {
+				t.Fatalf("locked run followed moved ref: HEAD = %s, want %s", got, first.String())
+			}
+			if got := readLock(t, root).Repositories["demo"].Commit; got != first.String() {
+				t.Fatalf("locked run rewrote commit: %s, want %s", got, first.String())
+			}
+
+			if err := Run(root, true, io.Discard); err != nil {
+				t.Fatalf("update run: %v", err)
+			}
+			if got := headCommit(t, checkout); got != second.String() {
+				t.Fatalf("update run HEAD = %s, want %s", got, second.String())
+			}
+			if got := readLock(t, root).Repositories["demo"].Commit; got != second.String() {
+				t.Fatalf("update run lock = %s, want %s", got, second.String())
+			}
+			got, err = os.ReadFile(filepath.Join(checkout, "file.txt"))
+			if err != nil {
+				t.Fatalf("read updated checkout: %v", err)
+			}
+			if string(got) != "two\n" {
+				t.Fatalf("updated checkout content = %q, want %q", got, "two\n")
+			}
+		})
 	}
 }
 

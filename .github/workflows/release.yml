@@ -20,19 +20,7 @@ jobs:
           cache: true
 
       - name: Build release assets
-        run: |
-          set -eu
-          version="${GITHUB_REF_NAME}"
-          mkdir -p dist
-          for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-              go build -trimpath -ldflags "-s -w -X main.version=${version}" \
-              -o "dist/klepkg-${version}-linux-${arch}" ./cmd/klepkg
-          done
-          (
-            cd dist
-            sha256sum klepkg-* > SHA256SUMS
-          )
+        run: make release VERSION="${GITHUB_REF_NAME}"
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
