@@ -28,7 +28,7 @@ a temporary file and leaves the previous Makefile untouched on failure.
 
 - `bundle.yaml` — package references, enabled targets, default target
 - `klepkgw` — stable wrapper copy; canonical source at `wrapper/klepkgw`
-- `bootstrap.env` — shell-compatible tool version, release URL, and per-architecture hashes
+- `klepkgw.conf` — shell-compatible tool version, release URL, and per-architecture hashes
 - `.tool/klepkg` — ignored downloaded tool
 - `targets.yaml` — platform and pinned base image per target
 - `repositories.yaml` / `repositories.lock` — external package repositories
@@ -52,7 +52,7 @@ context. Raw dependencies remain files.
 ## Wrapper
 
 The canonical bundle entry point is `wrapper/klepkgw`; each bundle carries a
-checked-in copy and a shell-compatible `bootstrap.env` with version, release
+checked-in copy and a shell-compatible `klepkgw.conf` with version, release
 URL, and per-architecture SHA-256 pins. The wrapper lazily downloads the static
 tool to `.tool/klepkg` for any `klepkg:*` command, verifies it before execution,
 and dispatches `bundle:*` actions separately. No `klepkg` command installs or
@@ -101,7 +101,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w -X main
 
 Tagged `v*` releases publish raw per-architecture static binaries (plus optional
 `SHA256SUMS`); there are no runtime archives. The canonical wrapper source is
-`wrapper/klepkgw`; each bundle carries a copy and a `bootstrap.env` pinning the
+`wrapper/klepkgw`; each bundle carries a copy and a `klepkgw.conf` pinning the
 version, release URL, and per-architecture SHA-256 values. The wrapper lazily
 downloads and verifies `.tool/klepkg` against those pins before executing it
 directly on the host.

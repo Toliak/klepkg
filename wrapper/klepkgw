@@ -46,7 +46,7 @@ ensure_tool() {
       die "unsupported host architecture \"$uname_m\"; supported: x86_64, aarch64, arm64"
       ;;
   esac
-  [ -n "$expected" ] || die "no SHA-256 is configured for linux-$arch in bootstrap.env"
+  [ -n "$expected" ] || die "no SHA-256 is configured for linux-$arch in klepkgw.conf"
   if [ -x "$tool" ] && verify_sha "$expected" "$tool"; then
     return 0
   fi
@@ -77,10 +77,10 @@ ensure_tool() {
   trap - EXIT HUP INT TERM
 }
 
-if [ ! -f "$bundle_dir/bootstrap.env" ]; then
-  die "missing bootstrap.env in $bundle_dir"
+if [ ! -f "$bundle_dir/klepkgw.conf" ]; then
+  die "missing klepkgw.conf in $bundle_dir"
 fi
-. "$bundle_dir/bootstrap.env"
+. "$bundle_dir/klepkgw.conf"
 
 if [ "$#" -eq 0 ]; then
   usage

@@ -53,8 +53,8 @@ def host_arch() -> str:
     return arch
 
 
-def write_bootstrap_env(bundle: Path, base_url: str, digest: str) -> None:
-    (bundle / "bootstrap.env").write_text(
+def write_wrapper_config(bundle: Path, base_url: str, digest: str) -> None:
+    (bundle / "klepkgw.conf").write_text(
         "KLEPKG_VERSION=${KLEPKG_VERSION:-test}\n"
         f"KLEPKG_BASE_URL=${{KLEPKG_BASE_URL:-{base_url}}}\n"
         f"KLEPKG_SHA256_AMD64=${{KLEPKG_SHA256_AMD64:-{digest}}}\n"
@@ -67,7 +67,7 @@ def make_bundle(tmp_path: Path, base_url: str, digest: str) -> Path:
     bundle.mkdir()
     shutil.copy2(WRAPPER, bundle / "klepkgw")
     (bundle / "klepkgw").chmod(0o755)
-    write_bootstrap_env(bundle, base_url, digest)
+    write_wrapper_config(bundle, base_url, digest)
     return bundle
 
 
@@ -234,7 +234,7 @@ def test_missing_asset_fails_without_installing(tmp_path: Path) -> None:
     assert not tool_dir.exists() or list(tool_dir.iterdir()) == []
 
 
-def test_environment_overrides_bootstrap(tmp_path: Path) -> None:
+def test_environment_overrides_wrapper_config(tmp_path: Path) -> None:
     arch = host_arch()
     http_root = tmp_path / "http"
     http_root.mkdir()
@@ -397,7 +397,7 @@ def test_real_klepkg_check_through_wrapper(
     (bundle_root / "klepkgw").chmod(0o755)
 
     with serve(http_root) as base_url:
-        write_bootstrap_env(bundle_root, base_url, digest)
+        write_wrapper_config(bundle_root, base_url, digest)
         result = run_wrapper(bundle_root, "klepkg:check")
 
     assert result.returncode == 0, result.stderr

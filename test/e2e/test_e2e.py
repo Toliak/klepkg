@@ -136,8 +136,8 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert stamp_times(root) == stamps, "no-op build modified one or more stamps"
 
     middle_a = root / "packages/middle/target-a.Containerfile"
-    future_ns = time.time_ns() + 1_000_000_000
-    os.utime(middle_a, ns=(future_ns, future_ns))
+    changed_ns = stamps["target-a/local/middle"] + 1_000_000
+    os.utime(middle_a, ns=(changed_ns, changed_ns))
     make(root, "-j", "2")
     after = stamp_times(root)
     assert_changed(stamps, after, "target-a/local/middle", "target-a/local/app")
