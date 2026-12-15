@@ -52,11 +52,18 @@ Settled decisions:
 
 ## Commands
 
-- [x] `init`: the root Makefile downloads/verifies `./klepkg` (pinned SHA-256 in `bootstrap.mk`) and invokes it directly on the host — no bootstrap container. `klepkg init` owns repository materialization and lock creation using pure-Go go-git (no Git CLI). Configuration is a separate explicit step; network access for CLI commands is limited to `init` (§16, items 1-2).
+- [x] `init`: the bundle wrapper `klepkgw` lazily downloads/verifies `.tool/klepkg` (pinned SHA-256 in `bootstrap.env`) and invokes it directly on the host — no bootstrap container or root Makefile. `klepkg init` owns repository materialization and lock creation using pure-Go go-git (no Git CLI). Configuration is a separate explicit step; `init` is the only `klepkg` command that may materialize repositories over the network, while wrapper tool acquisition is lazy for all `klepkg:*` commands (§16, items 1-2).
 - [x] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [x] `check`: read-only, offline, no Podman, no writes.
 - [x] `generate`: run exactly the same validation, then emit the Makefile; offline, no Podman, no Make, no builds.
 - [x] Use temporary files plus atomic renames; a failed `generate` must leave the previous valid Makefile untouched.
+
+## Wrapper
+
+- [x] Provide the canonical wrapper source at `wrapper/klepkgw`; bundles carry a self-contained copy and shell-compatible `bootstrap.env`. No `klepkg` command installs or updates the wrapper.
+- [x] Dispatch generic `klepkg:*` pass-through commands with lazy acquisition of `.tool/klepkg`; prefer `curl`, fall back to `wget`, verify SHA-256 before execution, and install atomically.
+- [x] Dispatch `bundle:build` through `generated/Makefile` and `bundle:clean` directly, without acquiring or requiring the tool.
+- [x] Add wrapper tests in `test/e2e/test_klepkgw.py`; keep no wrapper test files in bundles.
 
 ## Configure
 

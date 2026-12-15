@@ -27,7 +27,9 @@ a temporary file and leaves the previous Makefile untouched on failure.
 ## Bundle files
 
 - `bundle.yaml` — package references, enabled targets, default target
-- `bootstrap.mk` — tool version, release URL, and per-architecture hashes
+- `klepkgw` — stable wrapper copy; canonical source at `wrapper/klepkgw`
+- `bootstrap.env` — shell-compatible tool version, release URL, and per-architecture hashes
+- `.tool/klepkg` — ignored downloaded tool
 - `targets.yaml` — platform and pinned base image per target
 - `repositories.yaml` / `repositories.lock` — external package repositories
 - `configure.yaml` — environment-variable definitions (no secret values)
@@ -47,11 +49,21 @@ a single file byte-identically.
 Dependency outputs are staged under `/deps/<package>/<artifact>/` in the build
 context. Raw dependencies remain files.
 
+## Wrapper
+
+The canonical bundle entry point is `wrapper/klepkgw`; each bundle carries a
+checked-in copy and a shell-compatible `bootstrap.env` with version, release
+URL, and per-architecture SHA-256 pins. The wrapper lazily downloads the static
+tool to `.tool/klepkg` for any `klepkg:*` command, verifies it before execution,
+and dispatches `bundle:*` actions separately. No `klepkg` command installs or
+updates the wrapper. Wrapper tests live in `test/e2e/test_klepkgw.py`.
+
 ## Development
 
-Requirements: Go (see `go.mod`), Make, Podman, GNU tar with zstd support, zstd,
-`sha256sum`, and for the end-to-end suite `uv` with Python 3.13. No Git CLI is
-required: repository materialization uses pure-Go go-git.
+Requirements: Go (see `go.mod`), a POSIX shell, coreutils, `sha256sum`, `curl`
+or `wget`, Make, Podman, GNU tar with zstd support, zstd, and for the end-to-end
+suite `uv` with Python 3.13. No Git CLI is required: repository materialization
+uses pure-Go go-git.
 
 ```sh
 go vet ./...
@@ -71,8 +83,11 @@ KLEPKG_E2E=1 KLEPKG_BIN="$PWD/dist/klepkg-test-linux-amd64" uv run --locked pyte
 
 The fixture covers multiple targets, dependency chains, multiple artifacts, raw
 passthrough, no-op rebuilds, target-specific rebuilds, and failed build cleanup.
-The suite is skipped unless `KLEPKG_E2E=1` is set, and fails fast when `KLEPKG_BIN`
-or a required host tool is missing.
+Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
+dispatch, and `bundle:build`/`bundle:clean` without requiring Podman; the
+real-binary wrapper smoke test follows the same `KLEPKG_E2E=1` gating. The
+end-to-end fixture is skipped unless `KLEPKG_E2E=1` is set, and fails fast when
+`KLEPKG_BIN` or a required host tool is missing.
 
 ## Release
 
@@ -85,9 +100,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '-s -w -X main
 ```
 
 Tagged `v*` releases publish raw per-architecture static binaries (plus optional
-`SHA256SUMS`); there are no runtime archives. The bundle's `bootstrap.mk` pins
-the version, release URL, and per-architecture SHA-256 values; the root Makefile
-verifies the downloaded binary against those pins before installing it as
-`./klepkg` and executing it directly on the host.
+`SHA256SUMS`); there are no runtime archives. The canonical wrapper source is
+`wrapper/klepkgw`; each bundle carries a copy and a `bootstrap.env` pinning the
+version, release URL, and per-architecture SHA-256 values. The wrapper lazily
+downloads and verifies `.tool/klepkg` against those pins before executing it
+directly on the host.
 
 See `../DETAILS.md` for the design baseline and `TODO.md` for remaining work.

@@ -1,0 +1,117 @@
+#!/bin/sh
+set -eu
+
+case $0 in
+  */*) script_dir=${0%/*} ;;
+  *) script_dir=. ;;
+esac
+bundle_dir=$(CDPATH='' cd "$script_dir" && pwd)
+tool_dir="$bundle_dir/.tool"
+tool="$tool_dir/klepkg"
+
+die() {
+  printf 'klepkgw: %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  printf '%s\n' \
+    'Usage: ./klepkgw <command> [arguments]' \
+    '' \
+    'Commands:' \
+    '  klepkg:<command>              Run klepkg; the tool is acquired lazily' \
+    '  bundle:build PACKAGE=<name> [TARGET=<name>]' \
+    '                                Build through generated/Makefile' \
+    '  bundle:clean                  Remove build, out, and generated outputs' \
+    '  help                          Show this help'
+}
+
+verify_sha() {
+  printf '%s  %s\n' "$1" "$2" | sha256sum -c - >/dev/null 2>&1
+}
+
+ensure_tool() {
+  command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify klepkg"
+  uname_m=$(uname -m)
+  case $uname_m in
+    x86_64)
+      arch=amd64
+      expected=$KLEPKG_SHA256_AMD64
+      ;;
+    aarch64|arm64)
+      arch=arm64
+      expected=$KLEPKG_SHA256_ARM64
+      ;;
+    *)
+      die "unsupported host architecture \"$uname_m\"; supported: x86_64, aarch64, arm64"
+      ;;
+  esac
+  [ -n "$expected" ] || die "no SHA-256 is configured for linux-$arch in bootstrap.env"
+  if [ -x "$tool" ] && verify_sha "$expected" "$tool"; then
+    return 0
+  fi
+  if command -v curl >/dev/null 2>&1; then
+    downloader=curl
+  elif command -v wget >/dev/null 2>&1; then
+    downloader=wget
+  else
+    die "curl or wget is required to download klepkg"
+  fi
+  mkdir -p "$tool_dir"
+  asset="klepkg-$KLEPKG_VERSION-linux-$arch"
+  url="$KLEPKG_BASE_URL/$asset"
+  printf 'Downloading %s\n' "$asset"
+  tmp="$tool_dir/klepkg.tmp.$$"
+  rm -f "$tmp"
+  trap 'rm -f "$tmp"' EXIT HUP INT TERM
+  if [ "$downloader" = curl ]; then
+    curl -fsSL "$url" -o "$tmp" || die "failed to download $url"
+  else
+    wget -q -O "$tmp" "$url" || die "failed to download $url"
+  fi
+  if ! printf '%s  %s\n' "$expected" "$tmp" | sha256sum -c -; then
+    die "checksum verification failed for $asset"
+  fi
+  chmod 0755 "$tmp"
+  mv -f "$tmp" "$tool"
+  trap - EXIT HUP INT TERM
+}
+
+if [ ! -f "$bundle_dir/bootstrap.env" ]; then
+  die "missing bootstrap.env in $bundle_dir"
+fi
+. "$bundle_dir/bootstrap.env"
+
+if [ "$#" -eq 0 ]; then
+  usage
+  exit 0
+fi
+
+command=$1
+shift
+case $command in
+  help|--help|-h)
+    usage
+    ;;
+  klepkg:*)
+    tool_command=${command#klepkg:}
+    [ -n "$tool_command" ] || die "missing command after 'klepkg:'"
+    ensure_tool
+    cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
+    exec "$tool" "$tool_command" "$@"
+    ;;
+  bundle:build)
+    [ -f "$bundle_dir/generated/Makefile" ] || die "generated/Makefile is missing; run './klepkgw klepkg:generate' first"
+    command -v make >/dev/null 2>&1 || die "make is required for bundle:build"
+    cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
+    exec make -f generated/Makefile build "$@"
+    ;;
+  bundle:clean)
+    rm -rf "$bundle_dir/build" "$bundle_dir/out" "$bundle_dir/generated"
+    ;;
+  *)
+    printf 'klepkgw: unknown command %s\n' "$command" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
