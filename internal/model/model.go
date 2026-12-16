@@ -1,10 +1,16 @@
 package model
 
+import "github.com/toliak/klepkg/internal/optional"
+
 const (
 	SchemaVersion = 1
 
 	OutputModeArchive = "archive"
 	OutputModeRaw     = "raw"
+	OutputModeImage   = "image"
+
+	OutputTypeRootfs = "rootfs"
+	OutputTypeImage  = "image"
 )
 
 // Bundle is the single declarative bundle configuration.
@@ -17,8 +23,16 @@ type Bundle struct {
 }
 
 type Target struct {
-	Platform  string `yaml:"platform"`
-	BaseImage string `yaml:"base_image"`
+	Platform  string                     `yaml:"platform"`
+	Family    string                     `yaml:"family"`
+	BaseImage string                     `yaml:"base_image"`
+	Base      optional.Optional[BaseRef] `yaml:"base"`
+}
+
+type BaseRef struct {
+	Package string `yaml:"package"`
+	Output  string `yaml:"output"`
+	Target  string `yaml:"target"`
 }
 
 type Repository struct {
@@ -68,10 +82,13 @@ type PackageInfo struct {
 	Name              string            `yaml:"name"`
 	Version           string            `yaml:"version"`
 	Revision          string            `yaml:"revision"`
+	OutputType        string            `yaml:"output_type"`
 	Outputs           map[string]Output `yaml:"outputs"`
 	BuildDependencies []BuildDependency `yaml:"build_dependencies"`
 	Containerfile     string            `yaml:"containerfile"`
 	Containerfiles    map[string]string `yaml:"containerfiles"`
+	Families          []string          `yaml:"families"`
+	Platforms         []string          `yaml:"platforms"`
 }
 
 type Output struct {
@@ -114,10 +131,20 @@ type Node struct {
 	Target          string
 	Platform        string
 	BaseImage       string
+	BaseImageSource optional.Optional[BaseImageSource]
+	OutputType      string
 	Containerfile   string
 	Args            map[string]string
 	Outputs         map[string]Output
 	Dependencies    []ArtifactRef
+}
+
+type BaseImageSource struct {
+	NodeID     string
+	Repository string
+	Package    string
+	LocalName  string
+	Artifact   string
 }
 
 type ArtifactRef struct {

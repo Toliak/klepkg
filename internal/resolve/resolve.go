@@ -8,6 +8,7 @@ import (
 
 	"github.com/toliak/klepkg/internal/loader"
 	"github.com/toliak/klepkg/internal/model"
+	"github.com/toliak/klepkg/internal/optional"
 )
 
 type resolver struct {
@@ -48,11 +49,14 @@ func (r *resolver) build() (*model.Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := r.validateBaseTargets(targets, targetOrder); err != nil {
+		return nil, err
+	}
 	nodes, err := r.buildNodes(targets, targetOrder)
 	if err != nil {
 		return nil, err
 	}
-	if err := r.resolveDependencies(nodes, targetOrder); err != nil {
+	if err := r.resolveDependencies(nodes, targets, targetOrder); err != nil {
 		return nil, err
 	}
 	order, err := buildOrder(nodes)
@@ -130,19 +134,33 @@ func (r *resolver) loadPackages() error {
 
 func (r *resolver) validateTargets() (map[string]model.Target, []string, error) {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
-	targets := r.bundle.Config.Targets
-	order := make([]string, 0, len(targets))
-	for _, name := range sortedTargetNames(targets) {
-		t := targets[name]
-		baseImage, err := loader.Expand(t.BaseImage, r.bundle.ExpansionValues())
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s: target %q base_image: %w", bundlePath, name, err)
+	targets := make(map[string]model.Target, len(r.bundle.Config.Targets))
+	order := make([]string, 0, len(r.bundle.Config.Targets))
+	for _, name := range sortedTargetNames(r.bundle.Config.Targets) {
+		t := r.bundle.Config.Targets[name]
+		if strings.TrimSpace(t.Platform) == "" {
+			return nil, nil, fmt.Errorf("%s: target %q is missing platform", bundlePath, name)
 		}
-		baseImage = strings.TrimSpace(baseImage)
-		if baseImage == "" {
-			return nil, nil, fmt.Errorf("%s: target %q is missing base_image", bundlePath, name)
+		t.Family = strings.TrimSpace(t.Family)
+		if t.Family == "" {
+			t.Family = name
 		}
-		t.BaseImage = baseImage
+		if t.Base.IsPresent() {
+			if strings.TrimSpace(t.BaseImage) != "" {
+				return nil, nil, fmt.Errorf("%s: target %q must set only one of base_image or base", bundlePath, name)
+			}
+			t.BaseImage = ""
+		} else {
+			baseImage, err := loader.Expand(t.BaseImage, r.bundle.ExpansionValues())
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: target %q base_image: %w", bundlePath, name, err)
+			}
+			baseImage = strings.TrimSpace(baseImage)
+			if baseImage == "" {
+				return nil, nil, fmt.Errorf("%s: target %q is missing base_image", bundlePath, name)
+			}
+			t.BaseImage = baseImage
+		}
 		targets[name] = t
 		order = append(order, name)
 	}
@@ -151,6 +169,82 @@ func (r *resolver) validateTargets() (map[string]model.Target, []string, error) 
 		return nil, nil, fmt.Errorf("%s: default_target %q is not defined", bundlePath, defaultTarget)
 	}
 	return targets, order, nil
+}
+
+func (r *resolver) validateBaseTargets(targets map[string]model.Target, order []string) error {
+	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
+	for _, name := range order {
+		t := targets[name]
+		if !t.Base.IsPresent() {
+			continue
+		}
+		base := t.Base.Value()
+		seed, ok := targets[base.Target]
+		if !ok {
+			return fmt.Errorf("%s: target %q base: target %q is not defined", bundlePath, name, base.Target)
+		}
+		ref, ok := r.byLocal[base.Package]
+		if !ok {
+			return fmt.Errorf("%s: target %q base: package %q is not selected", bundlePath, name, base.Package)
+		}
+		info := r.infos[ref]
+		if info.OutputType != model.OutputTypeImage {
+			return fmt.Errorf("%s: target %q base: package %q must have output_type %q", bundlePath, name, ref.String(), model.OutputTypeImage)
+		}
+		out, ok := info.Outputs[base.Output]
+		if !ok {
+			return fmt.Errorf("%s: target %q base: package %q has no output %q", bundlePath, name, ref.String(), base.Output)
+		}
+		if out.Mode != model.OutputModeImage {
+			return fmt.Errorf("%s: target %q base: package %q output %q must have mode %q", bundlePath, name, ref.String(), base.Output, model.OutputModeImage)
+		}
+		if !packageCompatible(info, seed) {
+			return fmt.Errorf("%s: target %q base: package %q is not compatible with target %q", bundlePath, name, ref.String(), base.Target)
+		}
+	}
+	state := map[string]int{}
+	var visit func(string) error
+	visit = func(name string) error {
+		switch state[name] {
+		case 1:
+			return fmt.Errorf("%s: target base chain forms a cycle at target %q", bundlePath, name)
+		case 2:
+			return nil
+		}
+		state[name] = 1
+		if targets[name].Base.IsPresent() {
+			if err := visit(targets[name].Base.Value().Target); err != nil {
+				return err
+			}
+		}
+		state[name] = 2
+		return nil
+	}
+	for _, name := range order {
+		if err := visit(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func packageCompatible(info *model.PackageInfo, target model.Target) bool {
+	if len(info.Families) > 0 && !containsString(info.Families, target.Family) {
+		return false
+	}
+	if len(info.Platforms) > 0 && !containsString(info.Platforms, target.Platform) {
+		return false
+	}
+	return true
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedTargetNames(targets map[string]model.Target) []string {
@@ -163,12 +257,25 @@ func sortedTargetNames(targets map[string]model.Target) []string {
 }
 
 func (r *resolver) buildNodes(targets map[string]model.Target, targetOrder []string) (map[string]*model.Node, error) {
+	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
 	nodes := map[string]*model.Node{}
+	compatible := map[packageRef]bool{}
 	for _, target := range targetOrder {
 		t := targets[target]
+		baseRef := packageRef{}
+		baseNodeID := ""
+		if t.Base.IsPresent() {
+			b := t.Base.Value()
+			baseRef = r.byLocal[b.Package]
+			baseNodeID = model.NodeID(baseRef.Repository, baseRef.Package, b.Target)
+		}
 		for _, ref := range r.packageRefs {
 			info := r.infos[ref]
-			containerfile, err := loader.SelectContainerfile(r.dirs[ref], info, target)
+			if !packageCompatible(info, t) {
+				continue
+			}
+			compatible[ref] = true
+			containerfile, err := loader.SelectContainerfile(r.dirs[ref], info, target, t.Family)
 			if err != nil {
 				return nil, fmt.Errorf("target %q: %w", target, err)
 			}
@@ -178,10 +285,8 @@ func (r *resolver) buildNodes(targets map[string]model.Target, targetOrder []str
 					args[name] = spec.Default
 				}
 			}
-			args["BASE_IMAGE"] = t.BaseImage
-			id := model.NodeID(ref.Repository, ref.Package, target)
-			nodes[id] = &model.Node{
-				ID:              id,
+			node := &model.Node{
+				ID:              model.NodeID(ref.Repository, ref.Package, target),
 				Repository:      ref.Repository,
 				Package:         ref.Package,
 				LocalName:       r.localNames[ref],
@@ -190,22 +295,52 @@ func (r *resolver) buildNodes(targets map[string]model.Target, targetOrder []str
 				PackageDir:      r.dirs[ref],
 				Target:          target,
 				Platform:        t.Platform,
-				BaseImage:       t.BaseImage,
+				OutputType:      info.OutputType,
 				Containerfile:   containerfile,
 				Args:            args,
 				Outputs:         copyOutputs(info.Outputs),
+			}
+			if t.Base.IsPresent() {
+				b := t.Base.Value()
+				node.BaseImageSource = optional.Some(model.BaseImageSource{
+					NodeID:     baseNodeID,
+					Repository: baseRef.Repository,
+					Package:    baseRef.Package,
+					LocalName:  r.localNames[baseRef],
+					Artifact:   b.Output,
+				})
+			} else {
+				args["BASE_IMAGE"] = t.BaseImage
+				node.BaseImage = t.BaseImage
+			}
+			nodes[node.ID] = node
+		}
+	}
+	for _, ref := range r.packageRefs {
+		if !compatible[ref] {
+			return nil, fmt.Errorf("%s: package %q is not compatible with any enabled target", bundlePath, ref.String())
+		}
+	}
+	for _, node := range nodes {
+		if node.BaseImageSource.IsPresent() {
+			sourceID := node.BaseImageSource.Value().NodeID
+			if _, ok := nodes[sourceID]; !ok {
+				return nil, fmt.Errorf("%s: target %q base image node %q is not built", bundlePath, node.Target, sourceID)
 			}
 		}
 	}
 	return nodes, nil
 }
 
-func (r *resolver) resolveDependencies(nodes map[string]*model.Node, targetOrder []string) error {
+func (r *resolver) resolveDependencies(nodes map[string]*model.Node, targets map[string]model.Target, targetOrder []string) error {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
 	for _, target := range targetOrder {
 		for _, ref := range r.packageRefs {
 			id := model.NodeID(ref.Repository, ref.Package, target)
 			node := nodes[id]
+			if node == nil {
+				continue
+			}
 			info := r.infos[ref]
 			var refs []model.ArtifactRef
 			for _, dep := range info.BuildDependencies {
@@ -221,6 +356,9 @@ func (r *resolver) resolveDependencies(nodes map[string]*model.Node, targetOrder
 					return fmt.Errorf("%s: package %q for target %q: %w", bundlePath, ref.String(), target, err)
 				}
 				depInfo := r.infos[depRef]
+				if !packageCompatible(depInfo, targets[target]) {
+					return fmt.Errorf("%s: package %q for target %q: dependency %q is not compatible with target %q", bundlePath, ref.String(), target, depRef.String(), target)
+				}
 				depNodeID := model.NodeID(depRef.Repository, depRef.Package, target)
 				depNode := nodes[depNodeID]
 				if depNode == nil {
@@ -232,6 +370,9 @@ func (r *resolver) resolveDependencies(nodes map[string]*model.Node, targetOrder
 				}
 				for _, outName := range selected {
 					out := depInfo.Outputs[outName]
+					if out.Mode == model.OutputModeImage {
+						return fmt.Errorf("%s: package %q for target %q: dependency %q output %q has mode %q and cannot be used as a build dependency", bundlePath, ref.String(), target, depRef.String(), outName, out.Mode)
+					}
 					refs = append(refs, model.ArtifactRef{
 						NodeID:         depNodeID,
 						DependencyName: depName,
@@ -315,18 +456,25 @@ func buildOrder(nodes map[string]*model.Node) ([]string, error) {
 		if deps[id] == nil {
 			deps[id] = map[string]bool{}
 		}
+		prereqs := make([]string, 0, len(node.Dependencies)+1)
 		for _, ref := range node.Dependencies {
-			if ref.NodeID == id {
+			prereqs = append(prereqs, ref.NodeID)
+		}
+		if node.BaseImageSource.IsPresent() {
+			prereqs = append(prereqs, node.BaseImageSource.Value().NodeID)
+		}
+		for _, prereq := range prereqs {
+			if prereq == id {
 				return nil, fmt.Errorf("package %q depends on itself", id)
 			}
-			if deps[id][ref.NodeID] {
+			if deps[id][prereq] {
 				continue
 			}
-			deps[id][ref.NodeID] = true
-			if rdeps[ref.NodeID] == nil {
-				rdeps[ref.NodeID] = map[string]bool{}
+			deps[id][prereq] = true
+			if rdeps[prereq] == nil {
+				rdeps[prereq] = map[string]bool{}
 			}
-			rdeps[ref.NodeID][id] = true
+			rdeps[prereq][id] = true
 		}
 	}
 	indegree := make(map[string]int, len(nodes))

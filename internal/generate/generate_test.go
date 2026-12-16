@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/toliak/klepkg/internal/model"
+	"github.com/toliak/klepkg/internal/optional"
 )
 
 func testPlan(t *testing.T) *model.Plan {
@@ -219,5 +220,97 @@ func TestGenerateReplacesChangedFile(t *testing.T) {
 	}
 	if !bytes.Equal(helper, RenderHelper()) {
 		t.Fatal("changed plan did not replace the helper")
+	}
+}
+
+func TestRenderImageOutputAndPackageBase(t *testing.T) {
+	root := t.TempDir()
+	baseDir := filepath.Join(root, "base")
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	containerfile := filepath.Join(baseDir, "Containerfile")
+	if err := os.WriteFile(containerfile, []byte("FROM ${BASE_IMAGE}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	baseID := model.NodeID("local", "base", "seed")
+	appID := model.NodeID("local", "app", "production")
+	base := &model.Node{
+		ID:            baseID,
+		Repository:    "local",
+		Package:       "base",
+		LocalName:     "base",
+		Target:        "seed",
+		Platform:      "linux/amd64",
+		BaseImage:     "docker.io/library/debian:latest",
+		OutputType:    model.OutputTypeImage,
+		Containerfile: containerfile,
+		Args:          map[string]string{"BASE_IMAGE": "docker.io/library/debian:latest"},
+		Outputs: map[string]model.Output{
+			"image": {Mode: model.OutputModeImage},
+		},
+	}
+	app := &model.Node{
+		ID:            appID,
+		Repository:    "local",
+		Package:       "app",
+		LocalName:     "app",
+		Target:        "production",
+		Platform:      "linux/amd64",
+		OutputType:    model.OutputTypeRootfs,
+		Containerfile: containerfile,
+		Outputs: map[string]model.Output{
+			"data": {Path: "/out/data", Mode: model.OutputModeArchive},
+		},
+		BaseImageSource: optional.Some(model.BaseImageSource{
+			NodeID:     baseID,
+			Repository: "local",
+			Package:    "base",
+			LocalName:  "base",
+			Artifact:   "image",
+		}),
+	}
+	plan := &model.Plan{
+		DefaultTarget: "production",
+		Nodes:         map[string]*model.Node{baseID: base, appID: app},
+		Order:         []string{baseID, appID},
+	}
+	rendered, err := Render(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rendered)
+	for _, want := range []string{
+		"ALL_STAMPS := build/seed/base/.stamp build/production/app/.stamp",
+		"TARGET_STAMPS__production := build/production/app/.stamp",
+		"PACKAGE_STAMPS__app := build/production/app/.stamp",
+		"build/seed/base/.stamp",
+		"--base-image-archive 'out/seed/base/image.oci.tar'",
+		"--output-type 'image'",
+		"--artifact 'image' 'image' '' 'image.oci.tar'",
+	} {
+		if !bytes.Contains(rendered, []byte(want)) {
+			t.Fatalf("rendered Makefile missing %q:\n%s", want, text)
+		}
+	}
+	if bytes.Contains(rendered, []byte("--base-image 'docker.io")) && bytes.Contains(rendered, []byte(appID)) {
+		// The base node legitimately uses --base-image; the consuming app must not.
+	}
+	appRule := text[bytes.Index(rendered, []byte("build/production/app/.stamp:")):]
+	if !bytes.Contains([]byte(appRule), []byte("--base-image-archive 'out/seed/base/image.oci.tar'")) {
+		t.Fatal("consumer rule does not use package base archive")
+	}
+}
+
+func TestRenderRejectsInvalidImageOutputType(t *testing.T) {
+	plan := testPlan(t)
+	node := plan.Nodes[plan.Order[0]]
+	if err := os.WriteFile(node.Containerfile, []byte("FROM ${BASE_IMAGE}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	node.OutputType = model.OutputTypeImage
+	node.Outputs = map[string]model.Output{"image": {Path: "/out/image", Mode: model.OutputModeImage}}
+	if _, err := Render(plan); err == nil {
+		t.Fatal("Render succeeded for image output with path")
 	}
 }

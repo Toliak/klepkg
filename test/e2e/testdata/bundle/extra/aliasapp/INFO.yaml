@@ -2,6 +2,7 @@ schema: 1
 name: aliasapp
 version: "1.0.0"
 revision: "1"
+families: [target-a, target-b]
 containerfile: Containerfile
 build_dependencies:
   - package: middle

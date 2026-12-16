@@ -53,6 +53,15 @@ func TestSchemaPrintsEmbeddedSchema(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
+	if code := runner.Run([]string{"schema", "info"}); code != ExitOK {
+		t.Fatalf("schema info exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !bytes.Equal(stdout.Bytes(), schema.InfoSchemaJSON()) {
+		t.Fatal("schema info output does not match the embedded schema")
+	}
+
+	stdout.Reset()
+	stderr.Reset()
 	if code := runner.Run([]string{"schema", "extra"}); code != ExitUsage {
 		t.Fatalf("schema extra argument exit = %d, want %d", code, ExitUsage)
 	}

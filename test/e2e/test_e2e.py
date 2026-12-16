@@ -101,7 +101,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     root = bundle_root
 
     checked = run(root, [str(klepkg_bin), "check"])
-    assert "10 build node(s)" in checked.stdout, checked.stdout
+    assert "12 build node(s)" in checked.stdout, checked.stdout
 
     generated = root / "generated" / "Makefile"
     helper = root / "generated" / "klepkg-build.sh"
@@ -126,6 +126,8 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert read_text(extra_note) == "extra-note\n"
     aliased = root / "out/target-b/aliased-app/result/result.txt"
     assert read_text(aliased) == "extra-note\n"
+    assert (root / "out/target-a/image-base/image.oci.tar").is_file()
+    assert read_text(root / "out/target-c/derived-app/data/derived.txt") == "derived\n"
 
     target_a_dir = root / "extracted" / "target-a-app"
     target_b_dir = root / "extracted" / "target-b-app"
@@ -147,6 +149,13 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     time.sleep(0.05)
     make(root)
     assert stamp_times(root) == stamps, "no-op build modified one or more stamps"
+    make(root, "build")
+    make(root, "build", "TARGET=all")
+    make(root, "build", "PACKAGE=derived-app", "TARGET=target-c")
+    make(root, "build", "PACKAGE=derived-app", "TARGET=all")
+    assert stamp_times(root) == stamps, "all-packages build modified stamps"
+    unknown = make(root, "build", "PACKAGE=missing", "TARGET=target-a", check=False)
+    assert unknown.returncode != 0 and "unknown package/target" in unknown.stderr
 
     middle_a = root / "packages/middle/target-a.Containerfile"
     changed_ns = stamps["target-a/middle"] + 1_000_000
@@ -162,6 +171,23 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         "target-b/app",
         "target-a/extra-middle",
         "target-a/aliased-app",
+    )
+
+    base_containerfile = root / "packages/image-base/Containerfile"
+    base_changed_ns = after["target-a/image-base"] + 1_000_000
+    os.utime(base_containerfile, ns=(base_changed_ns, base_changed_ns))
+    make(root, "-j", "2")
+    after_base = stamp_times(root)
+    assert_changed(after, after_base, "target-a/image-base", "target-c/derived-app")
+    assert_unchanged(
+        after,
+        after_base,
+        "target-a/base",
+        "target-a/middle",
+        "target-a/app",
+        "target-b/base",
+        "target-b/middle",
+        "target-b/app",
     )
 
     before_failure = stamp_times(root)

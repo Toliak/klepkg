@@ -43,12 +43,16 @@ func resolveWithin(root, rel string) (string, error) {
 }
 
 // SelectContainerfile returns the absolute Containerfile for a package/target.
-// A target-specific entry wins over the common containerfile. The selected
-// file must stay inside the package directory and must exist.
-func SelectContainerfile(pkgDir string, info *model.PackageInfo, target string) (string, error) {
+// An exact target entry wins, then a family entry, then the common containerfile.
+// The selected file must stay inside the package directory and must exist.
+func SelectContainerfile(pkgDir string, info *model.PackageInfo, target, family string) (string, error) {
 	rel := info.Containerfile
 	if v, ok := info.Containerfiles[target]; ok && v != "" {
 		rel = v
+	} else if family != "" && family != target {
+		if v, ok := info.Containerfiles[family]; ok && v != "" {
+			rel = v
+		}
 	}
 	if rel == "" {
 		return "", fmt.Errorf("package %q: no Containerfile configured for target %q", info.Name, target)
@@ -142,21 +146,38 @@ func validateFilename(name string) error {
 	return nil
 }
 
-func validateOutputs(infoPath string, outputs map[string]model.Output) (map[string]model.Output, error) {
+func validateOutputs(infoPath string, outputs map[string]model.Output, outputType string) (map[string]model.Output, error) {
 	if len(outputs) == 0 {
 		return nil, fmt.Errorf("%s: at least one output is required", infoPath)
+	}
+	if outputType == model.OutputTypeImage && len(outputs) != 1 {
+		return nil, fmt.Errorf("%s: image output type requires exactly one output", infoPath)
 	}
 	result := make(map[string]model.Output, len(outputs))
 	for name, out := range outputs {
 		if !ValidName(name) {
 			return nil, fmt.Errorf("%s: invalid output name %q", infoPath, name)
 		}
-		if err := validateContainerPath(out.Path); err != nil {
-			return nil, fmt.Errorf("%s: output %q: %w", infoPath, name, err)
-		}
 		mode := out.Mode
 		if mode == "" {
 			mode = model.OutputModeArchive
+		}
+		if outputType == model.OutputTypeImage {
+			if mode != model.OutputModeImage {
+				return nil, fmt.Errorf("%s: output %q: image output type requires mode %q", infoPath, name, model.OutputModeImage)
+			}
+			if out.Path != "" || out.Filename != "" {
+				return nil, fmt.Errorf("%s: output %q: image outputs must not set path or filename", infoPath, name)
+			}
+			out.Mode = mode
+			result[name] = out
+			continue
+		}
+		if mode == model.OutputModeImage {
+			return nil, fmt.Errorf("%s: output %q: mode %q requires output_type %q", infoPath, name, mode, model.OutputTypeImage)
+		}
+		if err := validateContainerPath(out.Path); err != nil {
+			return nil, fmt.Errorf("%s: output %q: %w", infoPath, name, err)
 		}
 		switch mode {
 		case model.OutputModeArchive:

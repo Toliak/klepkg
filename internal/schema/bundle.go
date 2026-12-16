@@ -23,31 +23,54 @@ import (
 //go:embed bundle.schema.json
 var bundleSchemaJSON []byte
 
-var compileBundleSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(bundleSchemaJSON))
-	if err != nil {
-		return nil, err
-	}
-	compiler := jsonschema.NewCompiler()
-	if err := compiler.AddResource("bundle.schema.json", doc); err != nil {
-		return nil, err
-	}
-	return compiler.Compile("bundle.schema.json")
-})
+//go:embed info.schema.json
+var infoSchemaJSON []byte
+
+func compileEmbeddedSchema(name string, data []byte) func() (*jsonschema.Schema, error) {
+	return sync.OnceValues(func() (*jsonschema.Schema, error) {
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		compiler := jsonschema.NewCompiler()
+		if err := compiler.AddResource(name, doc); err != nil {
+			return nil, err
+		}
+		return compiler.Compile(name)
+	})
+}
+
+var compileBundleSchema = compileEmbeddedSchema("bundle.schema.json", bundleSchemaJSON)
+var compileInfoSchema = compileEmbeddedSchema("info.schema.json", infoSchemaJSON)
 
 // BundleSchemaJSON returns a copy of the embedded JSON Schema for bundle.yaml.
 func BundleSchemaJSON() []byte {
 	return bytes.Clone(bundleSchemaJSON)
 }
 
+// InfoSchemaJSON returns a copy of the embedded JSON Schema for package INFO.yaml.
+func InfoSchemaJSON() []byte {
+	return bytes.Clone(infoSchemaJSON)
+}
+
 // DecodeBundleFile validates bundle.yaml against the embedded schema and then
 // strictly decodes it into out.
 func DecodeBundleFile(path string, out any) error {
+	return decodeSchemaFile(path, compileBundleSchema, out)
+}
+
+// DecodeInfoFile validates package INFO.yaml against the embedded schema and
+// then strictly decodes it into out.
+func DecodeInfoFile(path string, out any) error {
+	return decodeSchemaFile(path, compileInfoSchema, out)
+}
+
+func decodeSchemaFile(path string, compile func() (*jsonschema.Schema, error), out any) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	if err := ValidateBundle(path, data); err != nil {
+	if err := validateEmbedded(path, data, compile); err != nil {
 		return err
 	}
 	return Decode(path, data, out)
@@ -56,6 +79,16 @@ func DecodeBundleFile(path string, out any) error {
 // ValidateBundle parses data as a single YAML document and validates it against
 // the embedded bundle schema.
 func ValidateBundle(path string, data []byte) error {
+	return validateEmbedded(path, data, compileBundleSchema)
+}
+
+// ValidateInfo parses data as a single YAML document and validates it against
+// the embedded package INFO schema.
+func ValidateInfo(path string, data []byte) error {
+	return validateEmbedded(path, data, compileInfoSchema)
+}
+
+func validateEmbedded(path string, data []byte, compile func() (*jsonschema.Schema, error)) error {
 	doc, err := parseBundleDocument(path, data)
 	if err != nil {
 		return err
@@ -70,9 +103,9 @@ func ValidateBundle(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	compiled, err := compileBundleSchema()
+	compiled, err := compile()
 	if err != nil {
-		return fmt.Errorf("internal bundle schema error: %w", err)
+		return fmt.Errorf("internal schema error: %w", err)
 	}
 	if err := compiled.Validate(value); err != nil {
 		return formatBundleValidationError(converter, err)

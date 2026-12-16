@@ -32,6 +32,9 @@ cleanup() {
 			fi
 		fi
 	fi
+	if [ -n "${image_tag:-}" ]; then
+		podman image rm "$image_tag" >/dev/null 2>&1 || true
+	fi
 	if [ "${done:-}" != 1 ] && [ -n "${work:-}" ]; then
 		rm -f "$work/.stamp" "$work/.stamp.tmp"
 	fi
@@ -61,6 +64,10 @@ manifest_repository=''
 manifest_source_package=''
 platform=''
 base_image=''
+base_image_archive=''
+base_image_tag=''
+image_tag=''
+output_type=''
 containerfile=''
 overlay=''
 
@@ -107,6 +114,26 @@ while [ "$#" -gt 0 ]; do
 	--base-image)
 		[ "$#" -ge 2 ] || die "--base-image requires a value"
 		base_image=$2
+		shift 2
+		;;
+	--base-image-archive)
+		[ "$#" -ge 2 ] || die "--base-image-archive requires a value"
+		base_image_archive=$2
+		shift 2
+		;;
+	--base-image-tag)
+		[ "$#" -ge 2 ] || die "--base-image-tag requires a value"
+		base_image_tag=$2
+		shift 2
+		;;
+	--image-tag)
+		[ "$#" -ge 2 ] || die "--image-tag requires a value"
+		image_tag=$2
+		shift 2
+		;;
+	--output-type)
+		[ "$#" -ge 2 ] || die "--output-type requires a value"
+		output_type=$2
 		shift 2
 		;;
 	--containerfile)
@@ -160,8 +187,21 @@ done
 [ -n "$manifest_repository" ] || die "missing --manifest-repository"
 [ -n "$manifest_source_package" ] || die "missing --manifest-source-package"
 [ -n "$platform" ] || die "missing --platform"
-[ -n "$base_image" ] || die "missing --base-image"
-[ -n "$containerfile" ] || die "missing --containerfile"
+[ -n "$output_type" ] || output_type=rootfs
+case "$output_type" in
+	rootfs|image) ;;
+	*) die "unsupported output type: $output_type" ;;
+esac
+if [ -n "$base_image" ] && [ -n "$base_image_archive" ]; then
+	die "specify only one of --base-image or --base-image-archive"
+fi
+[ -n "$base_image" ] || [ -n "$base_image_archive" ] || die "missing --base-image or --base-image-archive"
+if [ -n "$base_image_archive" ] && [ -z "$base_image_tag" ]; then
+	die "missing --base-image-tag"
+fi
+if [ "$output_type" = image ] && [ -z "$image_tag" ]; then
+	die "missing --image-tag"
+fi
 [ -f "$containerfile" ] || die "missing Containerfile: $containerfile"
 [ -d "$work" ] || die "missing work directory: $work"
 
@@ -203,6 +243,11 @@ else
 	mkdir -p "$context"
 fi
 
+if [ -n "$base_image_archive" ]; then
+	[ -f "$base_image_archive" ] || die "missing base image artifact: $base_image_archive"
+	podman load -i "$base_image_archive" >/dev/null
+	base_image="$base_image_tag"
+fi
 set -- podman build --platform "$platform" --build-arg "BASE_IMAGE=$base_image"
 i=1
 while [ "$i" -le "$arg_count" ]; do
@@ -219,9 +264,19 @@ while [ "$i" -le "$context_count" ]; do
 	set -- "$@" --build-context "$context_alias=$context_dir"
 	i=$((i + 1))
 done
-set -- "$@" --output "type=local,dest=$export_dir" -f "$containerfile" "$context"
+if [ "$output_type" = image ]; then
+	set -- "$@" -t "$image_tag" -f "$containerfile" "$context"
+else
+	set -- "$@" --output "type=local,dest=$export_dir" -f "$containerfile" "$context"
+fi
 "$@"
+if [ "$output_type" = image ]; then
+	podman save --quiet --format oci-archive -o "$tmp/image.tar" "$image_tag"
+fi
 
+if [ "$output_type" = image ] && [ "$art_count" -ne 1 ]; then
+	die "image output type requires exactly one artifact"
+fi
 artifacts_json=''
 artifacts_sep=''
 i=1
@@ -233,8 +288,23 @@ while [ "$i" -le "$art_count" ]; do
 		IFS= read -r artifact_rel
 		IFS= read -r artifact_prefix
 	} < "$tmp/artifacts/$i"
-	src="$export_dir/${artifact_path#/}"
+	if [ "$artifact_mode" = image ]; then
+		[ "$output_type" = image ] || die "image artifact requires output_type image"
+		src="$tmp/image.tar"
+	else
+		if [ "$output_type" = image ]; then
+			die "image output type only accepts image artifacts"
+		fi
+		src="$export_dir/${artifact_path#/}"
+	fi
 	case "$artifact_mode" in
+	image)
+		[ -f "$src" ] || die "missing declared image output: $artifact_name"
+		mkdir -p "$pubtmp/$(dirname "$artifact_rel")"
+		cp "$src" "$pubtmp/$artifact_rel"
+		hash=$(sha256sum "$pubtmp/$artifact_rel")
+		hash=${hash%% *}
+		;;
 	archive)
 		[ -e "$src" ] || die "missing declared archive output: $artifact_name"
 		tarball="$tmp/$artifact_name.tar"

@@ -138,6 +138,46 @@ variables:
 			want: []string{`bundle.yaml:14:5`, `variables[0]`, `missing required property "enum"`},
 		},
 		{
+			name: "target with base_image and base",
+			body: `schema: 1
+default_target: debian
+targets:
+  debian:
+    platform: linux/amd64
+    base_image: img
+    base:
+      package: base
+      output: image
+      target: seed
+repositories:
+  local:
+    type: local
+    path: packages
+    packages:
+      - name: app
+`,
+			want: []string{`targets.debian`},
+		},
+		{
+			name: "target base missing output",
+			body: `schema: 1
+default_target: debian
+targets:
+  debian:
+    platform: linux/amd64
+    base:
+      package: base
+      target: seed
+repositories:
+  local:
+    type: local
+    path: packages
+    packages:
+      - name: app
+`,
+			want: []string{`targets.debian.base`, `missing required property "output"`},
+		},
+		{
 			name: "duplicate mapping key",
 			body: `schema: 1
 schema: 1
@@ -190,6 +230,7 @@ func TestBundleSchemaCoversModelFields(t *testing.T) {
 	}{
 		{reflect.TypeOf(model.Bundle{}), doc.Properties},
 		{reflect.TypeOf(model.Target{}), doc.Defs["target"].Properties},
+		{reflect.TypeOf(model.BaseRef{}), doc.Defs["baseSource"].Properties},
 		{reflect.TypeOf(model.Repository{}), doc.Defs["repository"].Properties},
 		{reflect.TypeOf(model.BundlePackage{}), doc.Defs["packageSelection"].Properties},
 		{reflect.TypeOf(model.Variable{}), doc.Defs["variable"].Properties},

@@ -1,0 +1,12 @@
+schema: 1
+name: derived-app
+version: "1.0.0"
+revision: "1"
+families: [derived]
+containerfiles:
+  derived: Containerfile
+outputs:
+  data:
+    path: /out/derived.txt
+    mode: raw
+    filename: derived.txt

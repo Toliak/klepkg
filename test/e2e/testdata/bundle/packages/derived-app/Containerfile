@@ -1,0 +1,7 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS build
+RUN test "$(cat /etc/klepkg-image-base-marker)" = image-base && \
+    mkdir -p /out && \
+    printf 'derived\n' > /out/derived.txt
+FROM scratch AS artifact
+COPY --from=build /out /out

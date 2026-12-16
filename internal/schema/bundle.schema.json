@@ -4,7 +4,12 @@
   "description": "Declarative configuration for a klepkg bundle.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "default_target", "targets", "repositories"],
+  "required": [
+    "schema",
+    "default_target",
+    "targets",
+    "repositories"
+  ],
   "properties": {
     "schema": {
       "const": 1,
@@ -64,28 +69,65 @@
     "target": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["platform", "base_image"],
+      "required": [
+        "platform"
+      ],
       "properties": {
         "platform": {
           "type": "string",
           "pattern": "\\S",
           "description": "Container platform for this target."
         },
+        "family": {
+          "$ref": "#/$defs/name",
+          "description": "Compatibility family; defaults to the target name when omitted."
+        },
         "base_image": {
           "type": "string",
           "pattern": "\\S",
           "description": "Pinned base image reference; may reference non-secret variables."
+        },
+        "base": {
+          "$ref": "#/$defs/baseSource",
+          "description": "Base image produced by a selected package."
         }
-      }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "base_image"
+          ],
+          "not": {
+            "required": [
+              "base"
+            ]
+          }
+        },
+        {
+          "required": [
+            "base"
+          ],
+          "not": {
+            "required": [
+              "base_image"
+            ]
+          }
+        }
+      ]
     },
     "repository": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["local", "git"],
+          "enum": [
+            "local",
+            "git"
+          ],
           "description": "Repository source type."
         },
         "path": {
@@ -119,10 +161,14 @@
                 "const": "local"
               }
             },
-            "required": ["type"]
+            "required": [
+              "type"
+            ]
           },
           "then": {
-            "required": ["path"],
+            "required": [
+              "path"
+            ],
             "properties": {
               "path": {
                 "type": "string",
@@ -146,10 +192,14 @@
                 "const": "git"
               }
             },
-            "required": ["type"]
+            "required": [
+              "type"
+            ]
           },
           "then": {
-            "required": ["url"],
+            "required": [
+              "url"
+            ],
             "properties": {
               "url": {
                 "type": "string",
@@ -167,7 +217,9 @@
     "packageSelection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "properties": {
         "name": {
           "$ref": "#/$defs/name",
@@ -186,7 +238,10 @@
     "variable": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "type"],
+      "required": [
+        "name",
+        "type"
+      ],
       "properties": {
         "name": {
           "$ref": "#/$defs/name",
@@ -198,7 +253,13 @@
         },
         "type": {
           "type": "string",
-          "enum": ["string", "secret", "bool", "path", "enum"],
+          "enum": [
+            "string",
+            "secret",
+            "bool",
+            "path",
+            "enum"
+          ],
           "description": "Value type."
         },
         "default": {
@@ -234,13 +295,40 @@
                 "const": "enum"
               }
             },
-            "required": ["type"]
+            "required": [
+              "type"
+            ]
           },
           "then": {
-            "required": ["enum"]
+            "required": [
+              "enum"
+            ]
           }
         }
       ]
+    },
+    "baseSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package",
+        "output",
+        "target"
+      ],
+      "properties": {
+        "package": {
+          "$ref": "#/$defs/name",
+          "description": "Bundle-local package name that produces the base image."
+        },
+        "output": {
+          "$ref": "#/$defs/name",
+          "description": "Image output name declared by that package."
+        },
+        "target": {
+          "$ref": "#/$defs/name",
+          "description": "Seed target used to build the base-image package."
+        }
+      }
     }
   }
 }

@@ -16,28 +16,24 @@ import (
 func LoadPackageInfo(dir, expectedName string) (*model.PackageInfo, error) {
 	infoPath := filepath.Join(dir, "INFO.yaml")
 	var info model.PackageInfo
-	if err := schema.DecodeFile(infoPath, &info); err != nil {
+	if err := schema.DecodeInfoFile(infoPath, &info); err != nil {
 		return nil, err
 	}
 	if err := schema.RequireVersion(infoPath, info.Schema, "package INFO"); err != nil {
 		return nil, err
 	}
-	if info.Name == "" {
-		return nil, fmt.Errorf("%s: missing required field name", infoPath)
-	}
-	if !ValidName(info.Name) {
-		return nil, fmt.Errorf("%s: invalid package name %q", infoPath, info.Name)
-	}
 	if info.Name != expectedName {
 		return nil, fmt.Errorf("%s: package name %q does not match expected %q", infoPath, info.Name, expectedName)
 	}
-	if info.Version == "" {
-		return nil, fmt.Errorf("%s: missing required field version", infoPath)
+	outputType := info.OutputType
+	if outputType == "" {
+		outputType = model.OutputTypeRootfs
 	}
-	outputs, err := validateOutputs(infoPath, info.Outputs)
+	outputs, err := validateOutputs(infoPath, info.Outputs, outputType)
 	if err != nil {
 		return nil, err
 	}
+	info.OutputType = outputType
 	info.Outputs = outputs
 	return &info, nil
 }

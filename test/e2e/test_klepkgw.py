@@ -403,6 +403,16 @@ def test_bundle_build_delegates_without_tool(tmp_path: Path) -> None:
     )
     assert not (bundle / ".tool").exists()
 
+    log.unlink()
+    result = run_wrapper(
+        bundle,
+        "bundle:build",
+        env={"PATH": str(bin_dir), "MAKE_LOG": str(log)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().strip() == "-f generated/Makefile build"
+    assert not (bundle / ".tool").exists()
+
 
 def test_bundle_build_requires_generated_makefile(tmp_path: Path) -> None:
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
@@ -450,6 +460,6 @@ def test_real_klepkg_check_through_wrapper(
         result = run_wrapper(bundle_root, "klepkg:check")
 
     assert result.returncode == 0, result.stderr
-    assert "10 build node(s)" in result.stdout
+    assert "12 build node(s)" in result.stdout
     installed = bundle_root / ".tool" / "klepkg"
     assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest

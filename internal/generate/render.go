@@ -18,6 +18,7 @@ type artifactSpec struct {
 	Path         string
 	Filename     string
 	PublishedRel string
+	ImageTag     string
 	JSONPrefix   string
 }
 
@@ -39,16 +40,19 @@ type contextSpec struct {
 }
 
 type nodeData struct {
-	Node          *model.Node
-	Work          string
-	Stamp         string
-	Pub           string
-	Containerfile string
-	OverlayDir    string
-	Prereqs       []string
-	Artifacts     []artifactSpec
-	Deps          []depSpec
-	Contexts      []contextSpec
+	Node             *model.Node
+	Work             string
+	Stamp            string
+	Pub              string
+	Containerfile    string
+	OverlayDir       string
+	BaseImageArchive string
+	BaseImageTag     string
+	ImageTag         string
+	Prereqs          []string
+	Artifacts        []artifactSpec
+	Deps             []depSpec
+	Contexts         []contextSpec
 }
 
 // Render builds the complete generated Makefile for plan.
@@ -100,6 +104,17 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 		}
 	}
 
+	outputType := node.OutputType
+	if outputType == "" {
+		outputType = model.OutputTypeRootfs
+	}
+	if outputType != model.OutputTypeRootfs && outputType != model.OutputTypeImage {
+		return nil, fmt.Errorf("generate: node %q: unsupported output_type %q", node.ID, outputType)
+	}
+	nodeCopy := *node
+	nodeCopy.OutputType = outputType
+	node = &nodeCopy
+
 	work := path.Join("build", node.Target, node.LocalName)
 	pub := path.Join("out", node.Target, node.LocalName)
 	nd := &nodeData{
@@ -107,6 +122,28 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 		Work:  work,
 		Stamp: path.Join(work, ".stamp"),
 		Pub:   pub,
+	}
+	if node.BaseImageSource.IsPresent() {
+		source := node.BaseImageSource.Value()
+		if err := validateComponent("base image package", source.LocalName); err != nil {
+			return nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
+		}
+		if err := validateComponent("base image artifact", source.Artifact); err != nil {
+			return nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
+		}
+		sourceNode := plan.Nodes[source.NodeID]
+		if sourceNode == nil {
+			return nil, fmt.Errorf("generate: node %q depends on unknown base image node %q", node.ID, source.NodeID)
+		}
+		out, ok := sourceNode.Outputs[source.Artifact]
+		if !ok || out.Mode != model.OutputModeImage {
+			return nil, fmt.Errorf("generate: node %q base image %q is not an image output of %q", node.ID, source.Artifact, source.NodeID)
+		}
+		nd.BaseImageArchive = path.Join("out", sourceNode.Target, sourceNode.LocalName, source.Artifact+".oci.tar")
+		nd.BaseImageTag = imageArtifactTag(sourceNode.Target, sourceNode.LocalName, source.Artifact)
+		nd.Prereqs = append(nd.Prereqs, path.Join("build", sourceNode.Target, sourceNode.LocalName, ".stamp"))
+	} else if node.BaseImage == "" {
+		return nil, fmt.Errorf("generate: node %q: missing base image", node.ID)
 	}
 
 	containerfile := node.Containerfile
@@ -141,6 +178,11 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 		return nil, err
 	}
 	nd.Artifacts = artifacts
+	if outputType == model.OutputTypeImage {
+		nd.ImageTag = imageArtifactTag(node.Target, node.LocalName, artifacts[0].Name)
+		artifacts[0].ImageTag = nd.ImageTag
+		artifacts[0].JSONPrefix = artifactManifestPrefix(artifacts[0])
+	}
 
 	deps, contexts, depStamps, err := prepareDeps(plan, node, work)
 	if err != nil {
@@ -170,23 +212,34 @@ func prepareArtifacts(node *model.Node) ([]artifactSpec, error) {
 		if mode == "" {
 			mode = model.OutputModeArchive
 		}
-		spec := artifactSpec{Name: name, Mode: mode, Path: out.Path, Filename: out.Filename}
-		if out.Path == "" {
-			return nil, fmt.Errorf("generate: node %q output %q: missing path", node.ID, name)
+		outputType := node.OutputType
+		if outputType == "" {
+			outputType = model.OutputTypeRootfs
 		}
-		switch mode {
-		case model.OutputModeArchive:
-			spec.PublishedRel = name + ".tar.zst"
-		case model.OutputModeRaw:
-			if spec.Filename == "" {
-				spec.Filename = path.Base(out.Path)
+		spec := artifactSpec{Name: name, Mode: mode, Path: out.Path, Filename: out.Filename}
+		if outputType == model.OutputTypeImage {
+			if mode != model.OutputModeImage || len(node.Outputs) != 1 || out.Path != "" || out.Filename != "" {
+				return nil, fmt.Errorf("generate: node %q: image output type requires exactly one image output without path or filename", node.ID)
 			}
-			if err := validateComponent("artifact filename", spec.Filename); err != nil {
-				return nil, fmt.Errorf("generate: node %q output %q: %w", node.ID, name, err)
+			spec.PublishedRel = name + ".oci.tar"
+		} else {
+			if out.Path == "" {
+				return nil, fmt.Errorf("generate: node %q output %q: missing path", node.ID, name)
 			}
-			spec.PublishedRel = path.Join(name, spec.Filename)
-		default:
-			return nil, fmt.Errorf("generate: node %q output %q: unsupported mode %q", node.ID, name, mode)
+			switch mode {
+			case model.OutputModeArchive:
+				spec.PublishedRel = name + ".tar.zst"
+			case model.OutputModeRaw:
+				if spec.Filename == "" {
+					spec.Filename = path.Base(out.Path)
+				}
+				if err := validateComponent("artifact filename", spec.Filename); err != nil {
+					return nil, fmt.Errorf("generate: node %q output %q: %w", node.ID, name, err)
+				}
+				spec.PublishedRel = path.Join(name, spec.Filename)
+			default:
+				return nil, fmt.Errorf("generate: node %q output %q: unsupported mode %q", node.ID, name, mode)
+			}
 		}
 		spec.JSONPrefix = artifactManifestPrefix(spec)
 		result = append(result, spec)
@@ -361,21 +414,46 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString("DEFAULT_TARGET := " + escapeMake(plan.DefaultTarget) + "\n")
 	b.WriteString("TARGET ?= $(DEFAULT_TARGET)\n")
 	b.WriteString("PACKAGE ?=\n")
+	allStamps := make([]string, 0, len(nodes))
+	targetStamps := map[string][]string{}
+	packageStamps := map[string][]string{}
 	for _, nd := range nodes {
+		allStamps = append(allStamps, nd.Stamp)
+		targetStamps[nd.Node.Target] = append(targetStamps[nd.Node.Target], nd.Stamp)
+		packageStamps[nd.Node.LocalName] = append(packageStamps[nd.Node.LocalName], nd.Stamp)
 		b.WriteString("STAMP__" + escapeMake(nd.Node.Target) + "__" + escapeMake(nd.Node.LocalName) + " := " + escapeMake(nd.Stamp) + "\n")
+	}
+	b.WriteString("ALL_STAMPS := " + escapeMakeList(allStamps) + "\n")
+	targetNames := make([]string, 0, len(targetStamps))
+	for name := range targetStamps {
+		targetNames = append(targetNames, name)
+	}
+	sort.Strings(targetNames)
+	for _, name := range targetNames {
+		b.WriteString("TARGET_STAMPS__" + escapeMake(name) + " := " + escapeMakeList(targetStamps[name]) + "\n")
+	}
+	packageNames := make([]string, 0, len(packageStamps))
+	for name := range packageStamps {
+		packageNames = append(packageNames, name)
+	}
+	sort.Strings(packageNames)
+	for _, name := range packageNames {
+		b.WriteString("PACKAGE_STAMPS__" + escapeMake(name) + " := " + escapeMakeList(packageStamps[name]) + "\n")
 	}
 	b.WriteString("\n")
 	b.WriteString(".SECONDEXPANSION:\n")
 	b.WriteString(".PHONY: all build\n")
-	b.WriteString("all:")
-	for _, nd := range nodes {
-		b.WriteString(" ")
-		b.WriteString(escapeMake(nd.Stamp))
-	}
-	b.WriteString("\n")
-	b.WriteString("build: $$(STAMP__$$(TARGET)__$$(PACKAGE))\n")
-	b.WriteString("\t@test -n \"$(PACKAGE)\" || { echo \"PACKAGE is required\" >&2; exit 2; }\n")
-	b.WriteString("\t@test -n \"$(STAMP__$(TARGET)__$(PACKAGE))\" || { echo \"unknown package/target: $(PACKAGE)/$(TARGET)\" >&2; exit 2; }\n")
+	b.WriteString("all: $(ALL_STAMPS)\n")
+	b.WriteString("build: $$(if $$(PACKAGE),$$(if $$(filter all,$$(TARGET)),$$(PACKAGE_STAMPS__$$(PACKAGE)),$$(STAMP__$$(TARGET)__$$(PACKAGE))),$$(if $$(filter all,$$(TARGET)),$$(ALL_STAMPS),$$(TARGET_STAMPS__$$(TARGET))))\n")
+	b.WriteString("\t@if [ -n \"$(PACKAGE)\" ]; then \\\n")
+	b.WriteString("\t  if [ \"$(TARGET)\" = all ]; then \\\n")
+	b.WriteString("\t    test -n \"$(PACKAGE_STAMPS__$(PACKAGE))\" || { echo \"unknown package: $(PACKAGE)\" >&2; exit 2; }; \\\n")
+	b.WriteString("\t  else \\\n")
+	b.WriteString("\t    test -n \"$(STAMP__$(TARGET)__$(PACKAGE))\" || { echo \"unknown package/target: $(PACKAGE)/$(TARGET)\" >&2; exit 2; }; \\\n")
+	b.WriteString("\t  fi; \\\n")
+	b.WriteString("\telif [ \"$(TARGET)\" != all ]; then \\\n")
+	b.WriteString("\t  test -n \"$(TARGET_STAMPS__$(TARGET))\" || { echo \"unknown target: $(TARGET)\" >&2; exit 2; }; \\\n")
+	b.WriteString("\tfi\n")
 }
 
 func writeRecipeArg(b *strings.Builder, flag string, values ...string) {
@@ -404,7 +482,16 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 	writeRecipeArg(b, "--manifest-repository", nd.Node.Repository)
 	writeRecipeArg(b, "--manifest-source-package", nd.Node.Package)
 	writeRecipeArg(b, "--platform", nd.Node.Platform)
-	writeRecipeArg(b, "--base-image", nd.Node.BaseImage)
+	if nd.BaseImageArchive != "" {
+		writeRecipeArg(b, "--base-image-archive", nd.BaseImageArchive)
+		writeRecipeArg(b, "--base-image-tag", nd.BaseImageTag)
+	} else {
+		writeRecipeArg(b, "--base-image", nd.Node.BaseImage)
+	}
+	writeRecipeArg(b, "--output-type", nd.Node.OutputType)
+	if nd.ImageTag != "" {
+		writeRecipeArg(b, "--image-tag", nd.ImageTag)
+	}
 	writeRecipeArg(b, "--containerfile", nd.Containerfile)
 	writeRecipeArg(b, "--overlay", nd.OverlayDir)
 
@@ -432,10 +519,33 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 }
 
 func artifactManifestPrefix(artifact artifactSpec) string {
-	return `{"name":` + jsonString(artifact.Name) +
+	prefix := `{"name":` + jsonString(artifact.Name) +
 		`,"mode":` + jsonString(artifact.Mode) +
-		`,"file":` + jsonString(artifact.PublishedRel) +
-		`,"sha256":"`
+		`,"file":` + jsonString(artifact.PublishedRel)
+	if artifact.ImageTag != "" {
+		prefix += `,"tag":` + jsonString(artifact.ImageTag)
+	}
+	return prefix + `,"sha256":"`
+}
+
+func imageArtifactTag(target, localName, artifact string) string {
+	sanitize := func(s string) string {
+		var b strings.Builder
+		for _, r := range strings.ToLower(s) {
+			switch {
+			case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+				b.WriteRune(r)
+			default:
+				b.WriteByte('-')
+			}
+		}
+		out := strings.Trim(b.String(), ".-_")
+		if out == "" {
+			return "x"
+		}
+		return out
+	}
+	return "localhost/klepkg-" + sanitize(target) + "-" + sanitize(localName) + ":" + sanitize(artifact)
 }
 
 func dependencyManifestPrefix(dep depSpec, depNode *model.Node) string {
@@ -452,4 +562,12 @@ func dependencyManifestPrefix(dep depSpec, depNode *model.Node) string {
 
 func makeRecipeQuote(s string) string {
 	return strings.ReplaceAll(shellQuote(s), "$", "$$")
+}
+
+func escapeMakeList(values []string) string {
+	escaped := make([]string, len(values))
+	for i, value := range values {
+		escaped[i] = escapeMake(value)
+	}
+	return strings.Join(escaped, " ")
 }

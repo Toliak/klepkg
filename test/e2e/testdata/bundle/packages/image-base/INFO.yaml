@@ -1,0 +1,10 @@
+schema: 1
+name: image-base
+version: "1.0.0"
+revision: "1"
+output_type: image
+families: [target-a]
+containerfile: Containerfile
+outputs:
+  image:
+    mode: image

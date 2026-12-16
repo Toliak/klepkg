@@ -18,29 +18,32 @@ klepkg init [--update]          # materialize repositories and write the lock
 klepkg configure [--defaults]   # collect environment values
 klepkg check                    # validate offline; no writes or Podman
 klepkg generate                 # validate and write generated Makefile + helper
-klepkg schema                   # print the embedded bundle JSON Schema to stdout
+klepkg schema [bundle|info]      # print an embedded JSON Schema to stdout
 klepkg --version
 ```
 
 `check` and `generate` share one loader and resolver. `generate` writes through
 a temporary file and leaves the previous Makefile untouched on failure.
 
-`bundle.yaml` is validated against the embedded draft 2020-12 JSON Schema
-(`internal/schema/bundle.schema.json`), which is the structural source of truth
-for unknown fields, required properties, name patterns, enums, and local/git
-repository conditions. The loader additionally enforces semantic rules that
-JSON Schema cannot express, such as duplicate package or variable names,
-references between selected packages, and path safety. `klepkg schema` works
-outside a bundle and writes the exact embedded schema to stdout, for example:
+`bundle.yaml` and package `INFO.yaml` are validated against embedded draft
+2020-12 JSON Schemas (`internal/schema/bundle.schema.json` and
+`internal/schema/info.schema.json`), which are the structural source of truth
+for unknown fields, required properties, name patterns, enums, target base
+alternatives, output-type constraints, and local/git repository conditions.
+The loader/resolver additionally enforces semantic rules that JSON Schema
+cannot express, such as duplicate names, references between selected packages,
+and path safety. `klepkg schema [bundle|info]` works outside a bundle and writes
+the exact embedded schema to stdout, for example:
 
 ```sh
-./klepkgw klepkg:schema > bundle.schema.json
+./klepkgw klepkg:schema info > info.schema.json
 ```
 
 ## Bundle files
 
 - `bundle.yaml` — single declarative configuration: package references, `targets`
-  (platform and pinned base image), `repositories`, default target, and
+  (platform, optional compatibility family, and either a pinned base image or a
+  package-built base image reference), `repositories`, default target, and
   `variables` (environment-variable definitions, no secret values)
 - `repositories.lock` — resolved external repository revisions
 - `klepkgw` — stable wrapper copy; canonical source at `wrapper/klepkgw`
@@ -53,7 +56,9 @@ exhaustive set of packages in the build plan. Build dependencies are not
 selected automatically: every transitive dependency must also be listed.
 Packages present in a repository but omitted from the bundle are ignored.
 `repositories.lock` pins external repository revisions. Every target defined
-under `targets` is enabled; `default_target` must name one of them.
+under `targets` is enabled; `default_target` must name one of them. A target's
+optional `family` defaults to its name; a target's `base` may reference an image
+output of a selected package built under a separate seed target.
 
 Each selected package has a bundle-local name (defaulting to its source name)
 and an optional `local_name`. Local names must be unique across the bundle.
@@ -63,13 +68,17 @@ override repository rules. Package dependency entries contain package names
 only, without repository qualification.
 
 A package contains `INFO.yaml`, optional `ARG.yaml`, a `Containerfile` or
-target-specific Containerfiles, and optional `overlay/`. Final Containerfile
-stages must be artifact-only (for example `FROM scratch AS artifact` copying
-declared outputs) because builds use local Podman `--output`. Outputs are
-normally deterministic `.tar.zst` archives; an output may declare `mode: raw`
-to publish a single file byte-identically. Build paths are
-`build/<target>/<local-package>/` and published paths are
-`out/<target>/<local-package>/`.
+target-specific Containerfiles, and optional `overlay/`. `INFO.yaml` may declare
+`families`/`platforms` compatibility allowlists (omitted means all) and
+`output_type`: `rootfs` (default) or `image`. Rootfs packages must end in an
+artifact-only stage (for example `FROM scratch AS artifact` copying declared
+outputs) because builds use local Podman `--output`; outputs are normally
+deterministic `.tar.zst` archives, or `mode: raw` byte-identical files. Image
+packages declare exactly one `mode: image` output; the build saves an OCI image
+archive under `out/` for use as a package-built target base image. Containerfile
+selection prefers an exact target entry, then a family entry, then the common
+`containerfile`. Build paths are `build/<target>/<local-package>/` and
+published paths `out/<target>/<local-package>/`.
 
 Dependency packages are passed as named Podman build contexts
 `deps_<dependency-name>=out/<target>/<local-package>/`. The package Containerfile
@@ -127,7 +136,9 @@ KLEPKG_E2E=1 KLEPKG_BIN="$PWD/dist/klepkg-test-linux-amd64" uv --directory test 
 
 The fixture covers multiple targets, dependency chains, multiple artifacts, raw
 passthrough, bundle-local renaming and dependency context aliases, artifact-only
-exports, no-op rebuilds, target-specific rebuilds, and failed build cleanup.
+exports, family/platform target compatibility, a package-built target base
+image, all-packages/TARGET=all builds, no-op rebuilds, target-specific rebuilds,
+and failed build cleanup.
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
 dispatch, and `bundle:build`/`bundle:clean` without requiring Podman; the
 real-binary wrapper smoke test follows the same `KLEPKG_E2E=1` gating. The

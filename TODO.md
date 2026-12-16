@@ -1,12 +1,12 @@
 # klepkg TODO
 
-Status: initial implementation complete, including bundle-local package naming, artifact-only output builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `../DETAILS.md` §16; implementation details are summarized in §17.
+Status: initial implementation complete, including bundle-local package naming, artifact-only rootfs builds, image outputs, package-built base images, target compatibility families, all-packages builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `../DETAILS.md` §16; implementation details are summarized in §17.
 
 Settled decisions:
 
 - Implementation language is **Go**, released as a static binary (`CGO_ENABLED=0`) for `linux/amd64` and `linux/arm64`.
 - The tool is distributed as an architecture-specific static binary verified by SHA-256; see `../kle-oss-bundle/TODO.md` for the bootstrap contract.
-- CLI surface: `init`, `configure`, `check`, `generate`, `schema` (`--version` and `--help` included).
+- CLI surface: `init`, `configure`, `check`, `generate`, `schema [bundle|info]` (`--version` and `--help` included).
 - Shared decisions and deferrals collected from the three TODOs are recorded in `../DETAILS.md` §16; this file lists tool-specific tasks only.
 
 ## Go conventions (mandatory)
@@ -35,7 +35,7 @@ Settled decisions:
 - [x] Reject malformed YAML, duplicate keys, unknown fields, and unsupported schema versions.
 - [x] Produce errors that identify the file and, where possible, YAML location and package/target.
 - [x] Add golden fixtures for valid and invalid inputs.
-- [x] Make the embedded `bundle.schema.json` the structural source of truth at runtime and expose it with `klepkg schema`.
+- [x] Make the embedded `bundle.schema.json` and `info.schema.json` the structural source of truth at runtime and expose them with `klepkg schema [bundle|info]`.
 
 ## Loading and resolution (shared by `check` and `generate`)
 
@@ -43,7 +43,9 @@ Settled decisions:
 - [x] Load local `packages/` and external repository descriptions.
 - [x] Treat target configuration as authoritative for `BASE_IMAGE` and platform; reserve `BASE_IMAGE` so package ARGs cannot conflict.
 - [x] Define ARG precedence between targets, bundle config, and `ARG.yaml`.
-- [x] Resolve target-specific Containerfile selection (common file plus per-target overrides) and `overlay/`.
+- [x] Resolve target-family/platform compatibility and Containerfile selection (exact target, family, common) and `overlay/`.
+- [x] Resolve package `output_type` (`rootfs`/`image`) and package-built target base images built under seed targets.
+- [x] Reject incompatible dependencies, incompatible base packages, target base cycles, and image outputs selected as build dependencies.
 - [x] Validate output declarations: unique names, valid in-container paths, file or directory.
 - [x] Validate dependency artifact selections against the referenced package's outputs.
 - [x] Expand build nodes per package/target; resolve dependencies within target scope.
@@ -57,7 +59,7 @@ Settled decisions:
 - [x] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [x] `check`: read-only, offline, no Podman, no writes.
 - [x] `generate`: run exactly the same validation, then emit the Makefile and build helper; offline, no Podman, no Make, no builds.
-- [x] `schema`: print the embedded bundle JSON Schema to stdout without reading bundle state.
+- [x] `schema [bundle|info]`: print an embedded JSON Schema to stdout without reading bundle state.
 - [x] Use temporary files plus atomic renames; a failed `generate` must leave the previous valid Makefile untouched.
 
 ## Wrapper
@@ -87,7 +89,8 @@ The `variables` section of `bundle.yaml` — the variable definitions — is own
 - [x] Define deterministic, target/package-scoped build, artifact, stamp, and manifest path conventions, including an explicit raw/passthrough case (`../DETAILS.md` §16, item 7).
 - [x] Generate one build node per package/target/variant, with one stamp per node; all outputs belong to that node.
 - [x] Pass dependency package outputs as named Podman build contexts `deps_<dependency-name>=out/<target>/<local-package>/`; dependents consume published artifact files directly without host staging or extraction (§7, §16, items 11, 13-14).
-- [x] Generate compact per-node Makefile invocations and a deterministic generated shell helper; build artifact-only final Containerfile stages with local Podman `--build-context`, `--output type=local,dest=...`, `--build-arg BASE_IMAGE=...`, and target platform.
+- [x] Generate compact per-node Makefile invocations and a deterministic generated shell helper; rootfs builds use artifact-only final Containerfile stages with local Podman `--build-context`, `--output type=local,dest=...`, `--build-arg BASE_IMAGE=...`, and target platform; image builds publish an OCI archive and consuming nodes load it for `BASE_IMAGE`.
+- [x] Support optional `PACKAGE` (all packages for `TARGET`), `TARGET=all`, and `PACKAGE=<name> TARGET=all` via generated stamp aggregates with explicit unknown-selection errors.
 - [x] Generate flattened `build/<target>/<local-package>/` and `out/<target>/<local-package>/` paths, `.tar.zst` creation or byte-identical raw copies, hashes, manifests with source provenance, and atomic publication; no successful stamp or partial output on failure.
 - [x] Add rebuild dependencies on recipes, overlays, Containerfiles, targets, ARG values, and dependency artifacts.
 - [x] Keep it non-recursive, deterministic, inspectable, and executable with `make -j`.
@@ -102,7 +105,7 @@ Testing philosophy (pinned):
 - **If a unit test is created, it must check bad behaviour**: invalid schemas, malformed input, cycles, missing outputs, failed generation, bad diagnostics, nil-able pointer misuse, and other error/failure paths.
 
 - [x] Build one e2e fixture `base` / `middle` / `app` with two target Containerfiles, owned by `klepkg` tests only.
-- [x] In that fixture cover multiple artifacts from one package, artifact selection by dependents (including archive and raw artifact files), cross-repository bundle-local renaming and context aliases, no-op rebuilds, leaf/dependency/target-specific changes, failed-build cleanup, and running the generated Makefile/helper without `klepkg`.
+- [x] In that fixture cover multiple artifacts from one package, artifact selection by dependents (including archive and raw artifact files), cross-repository bundle-local renaming and context aliases, family/platform compatibility, package-built base images, all-packages/TARGET=all builds, no-op rebuilds, leaf/dependency/target-specific changes, failed-build cleanup, and running the generated Makefile/helper without `klepkg`.
 - [x] Cover missing outputs and dependency cycles with Go resolver unit tests, not the e2e fixture.
 - [x] Cover bundle selection boundaries: undefined repositories, missing lock entries, absent selected packages, ignored unselected packages, non-automatic dependency selection, and empty selection.
 - [x] Run the e2e fixture as a black-box pytest suite against the prebuilt static binary (`test/e2e`, Python 3.13 + uv + Ruff).

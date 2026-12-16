@@ -27,7 +27,7 @@ func TestSelectContainerfileEscape(t *testing.T) {
 		Name:          "app",
 		Containerfile: "../escape.Containerfile",
 	}
-	if _, err := SelectContainerfile(dir, info, "debian"); err == nil {
+	if _, err := SelectContainerfile(dir, info, "debian", "debian"); err == nil {
 		t.Fatal("expected error for escaping Containerfile")
 	}
 }
@@ -123,5 +123,44 @@ func TestSecretVariableNotExpandedInLoad(t *testing.T) {
 	}
 	if _, err := b.RepositoryPath("local"); err != nil {
 		t.Fatalf("repository path: %v", err)
+	}
+}
+
+func TestSelectContainerfileFamilyPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"common", "family", "exact"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("FROM scratch\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info := &model.PackageInfo{
+		Name:          "app",
+		Containerfile: "common",
+		Containerfiles: map[string]string{
+			"debian": "family",
+			"os":     "exact",
+		},
+	}
+	got, err := SelectContainerfile(dir, info, "os", "debian")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(got) != "exact" {
+		t.Fatalf("exact target selection = %q, want exact", got)
+	}
+	got, err = SelectContainerfile(dir, info, "other", "debian")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(got) != "family" {
+		t.Fatalf("family selection = %q, want family", got)
+	}
+	delete(info.Containerfiles, "debian")
+	got, err = SelectContainerfile(dir, info, "other", "debian")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(got) != "common" {
+		t.Fatalf("common selection = %q, want common", got)
 	}
 }

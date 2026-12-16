@@ -7,6 +7,13 @@ targets:
   target-b:
     platform: linux/amd64
     base_image: docker.io/library/alpine:3.24
+  target-c:
+    platform: linux/amd64
+    family: derived
+    base:
+      package: image-base
+      output: image
+      target: target-a
 repositories:
   local:
     type: local
@@ -15,6 +22,8 @@ repositories:
       - name: base
       - name: middle
       - name: app
+      - name: image-base
+      - name: derived-app
   extra:
     type: local
     path: extra

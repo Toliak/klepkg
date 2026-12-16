@@ -502,3 +502,414 @@ values:
 `)
 	assertPlanError(t, root, "bundle.yaml", `target "debian" base_image`, `undefined variable "SECRET"`)
 }
+
+func TestPackageCompatibilityFamiliesAndPlatforms(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: somethingos
+targets:
+  somethingos:
+    platform: linux/amd64
+    family: debian
+    base_image: docker.io/library/debian:latest
+  arch:
+    platform: linux/amd64
+    family: arch
+    base_image: docker.io/library/archlinux:latest
+repositories:
+  local:
+    packages:
+      - name: app
+    type: local
+    path: packages
+variables: []`)
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+families: [debian]
+platforms: [linux/amd64]
+containerfiles:
+  debian: Containerfile
+outputs:
+  app:
+    path: /out/app
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(plan.Nodes); got != 1 {
+		t.Fatalf("got %d nodes, want 1", got)
+	}
+	if plan.Nodes[model.NodeID("local", "app", "somethingos")] == nil {
+		t.Fatal("debian-family target did not build family-matched package")
+	}
+	if plan.Nodes[model.NodeID("local", "app", "arch")] != nil {
+		t.Fatal("arch target unexpectedly built debian-only package")
+	}
+}
+
+func TestPackageIncompatibleWithAllTargets(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: arch
+targets:
+  arch:
+    platform: linux/amd64
+    family: arch
+    base_image: docker.io/library/archlinux:latest
+repositories:
+  local:
+    packages:
+      - name: app
+    type: local
+    path: packages
+variables: []`)
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+families: [debian]
+outputs:
+  app:
+    path: /out/app
+containerfile: Containerfile
+`)
+	assertPlanError(t, root, "bundle.yaml", `package "local:app" is not compatible with any enabled target`)
+}
+
+func TestDependencyNotCompatibleWithTarget(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: debian
+targets:
+  debian:
+    platform: linux/amd64
+    family: debian
+    base_image: docker.io/library/debian:latest
+  arch:
+    platform: linux/amd64
+    family: arch
+    base_image: docker.io/library/archlinux:latest
+repositories:
+  local:
+    packages:
+      - name: app
+      - name: lib
+    type: local
+    path: packages
+variables: []`)
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+outputs:
+  app:
+    path: /out/app
+build_dependencies:
+  - package: lib
+containerfile: Containerfile
+`)
+	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
+name: lib
+version: 1.0.0
+families: [debian]
+outputs:
+  lib:
+    path: /out/lib
+containerfile: Containerfile
+`)
+	writeFile(t, root, "packages/lib/Containerfile", "FROM scratch\n")
+	assertPlanError(t, root, `dependency "local:lib" is not compatible with target "arch"`)
+}
+
+func TestPackagePlatformCompatibility(t *testing.T) {
+	root := defaultBundle(t)
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+platforms: [linux/arm64]
+outputs:
+  app:
+    path: /out/app
+containerfile: Containerfile
+`)
+	assertPlanError(t, root, `package "local:app" is not compatible with any enabled target`)
+}
+
+func TestPackageBuiltBaseImage(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: somethingos
+targets:
+  seed:
+    platform: linux/amd64
+    family: debian-seed
+    base_image: docker.io/library/debian:latest
+  somethingos:
+    platform: linux/amd64
+    family: debian
+    base:
+      package: mybase
+      output: image
+      target: seed
+repositories:
+  local:
+    packages:
+      - name: base-image
+        local_name: mybase
+      - name: app
+    type: local
+    path: packages
+variables: []`)
+	writeFile(t, root, "packages/base-image/INFO.yaml", `schema: 1
+name: base-image
+version: "1"
+output_type: image
+families: [debian-seed]
+outputs:
+  image:
+    mode: image
+containerfile: Containerfile
+`)
+	writeFile(t, root, "packages/base-image/Containerfile", "FROM scratch\n")
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+families: [debian]
+outputs:
+  app:
+    path: /out/app
+containerfile: Containerfile
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseID := model.NodeID("local", "base-image", "seed")
+	appID := model.NodeID("local", "app", "somethingos")
+	base := plan.Nodes[baseID]
+	app := plan.Nodes[appID]
+	if base == nil || app == nil {
+		t.Fatalf("missing nodes: %#v", plan.Nodes)
+	}
+	if base.OutputType != model.OutputTypeImage {
+		t.Fatalf("base output type = %q", base.OutputType)
+	}
+	if !app.BaseImageSource.IsPresent() {
+		t.Fatal("app has no package-built base image source")
+	}
+	source := app.BaseImageSource.Value()
+	if source.NodeID != baseID || source.LocalName != "mybase" || source.Artifact != "image" {
+		t.Fatalf("unexpected base image source: %#v", source)
+	}
+	if app.BaseImage != "" {
+		t.Fatalf("app has literal base image %q", app.BaseImage)
+	}
+	if len(plan.Order) != 2 || plan.Order[0] != baseID || plan.Order[1] != appID {
+		t.Fatalf("unexpected build order: %v", plan.Order)
+	}
+}
+
+func baseImageBundle(t *testing.T) string {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: somethingos
+targets:
+  seed:
+    platform: linux/amd64
+    family: debian-seed
+    base_image: docker.io/library/debian:latest
+  somethingos:
+    platform: linux/amd64
+    family: debian
+    base:
+      package: base
+      output: image
+      target: seed
+repositories:
+  local:
+    packages:
+      - name: base
+      - name: app
+    type: local
+    path: packages
+variables: []`)
+	writeFile(t, root, "packages/base/INFO.yaml", `schema: 1
+name: base
+version: "1"
+output_type: image
+families: [debian-seed]
+outputs:
+  image:
+    mode: image
+containerfile: Containerfile
+`)
+	writeFile(t, root, "packages/base/Containerfile", "FROM scratch\n")
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+families: [debian]
+outputs:
+  app:
+    path: /out/app
+containerfile: Containerfile
+`)
+	return root
+}
+
+func TestBaseImageTargetValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(t *testing.T, root string)
+		want   []string
+	}{
+		{
+			name: "package not selected",
+			mutate: func(t *testing.T, root string) {
+				patchBundle(t, root, strings.Replace(mustRead(t, root, "bundle.yaml"), "package: base", "package: ghost", 1))
+			},
+			want: []string{`package "ghost" is not selected`},
+		},
+		{
+			name: "package not image output",
+			mutate: func(t *testing.T, root string) {
+				writeFile(t, root, "packages/base/INFO.yaml", `schema: 1
+name: base
+version: "1"
+families: [debian-seed]
+outputs:
+  image:
+    path: /out/image
+containerfile: Containerfile
+`)
+			},
+			want: []string{`must have output_type "image"`},
+		},
+		{
+			name: "missing output",
+			mutate: func(t *testing.T, root string) {
+				bundle := strings.Replace(mustRead(t, root, "bundle.yaml"), "output: image", "output: missing", 1)
+				patchBundle(t, root, bundle)
+			},
+			want: []string{`has no output "missing"`},
+		},
+		{
+			name: "incompatible with seed target",
+			mutate: func(t *testing.T, root string) {
+				writeFile(t, root, "packages/base/INFO.yaml", `schema: 1
+name: base
+version: "1"
+output_type: image
+families: [arch]
+outputs:
+  image:
+    mode: image
+containerfile: Containerfile
+`)
+			},
+			want: []string{`is not compatible with target "seed"`},
+		},
+		{
+			name: "undefined seed target",
+			mutate: func(t *testing.T, root string) {
+				bundle := strings.Replace(mustRead(t, root, "bundle.yaml"), "target: seed", "target: ghost", 1)
+				patchBundle(t, root, bundle)
+			},
+			want: []string{`target "ghost" is not defined`},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := baseImageBundle(t)
+			tc.mutate(t, root)
+			assertPlanError(t, root, tc.want...)
+		})
+	}
+}
+
+func TestBaseImageTargetCycle(t *testing.T) {
+	root := baseImageBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: seed
+targets:
+  seed:
+    platform: linux/amd64
+    family: debian-seed
+    base:
+      package: base
+      output: image
+      target: somethingos
+  somethingos:
+    platform: linux/amd64
+    family: debian
+    base:
+      package: base
+      output: image
+      target: seed
+repositories:
+  local:
+    packages:
+      - name: base
+      - name: app
+    type: local
+    path: packages
+variables: []`)
+	writeFile(t, root, "packages/base/INFO.yaml", `schema: 1
+name: base
+version: "1"
+output_type: image
+outputs:
+  image:
+    mode: image
+containerfile: Containerfile
+`)
+	assertPlanError(t, root, "target base chain forms a cycle")
+}
+
+func TestImageOutputCannotBeBuildDependency(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: debian
+targets:
+  debian:
+    platform: linux/amd64
+    base_image: docker.io/library/debian:latest
+repositories:
+  local:
+    packages:
+      - name: base
+      - name: app
+    type: local
+    path: packages
+variables: []`)
+	writeFile(t, root, "packages/base/INFO.yaml", `schema: 1
+name: base
+version: "1"
+output_type: image
+outputs:
+  image:
+    mode: image
+containerfile: Containerfile
+`)
+	writeFile(t, root, "packages/base/Containerfile", "FROM scratch\n")
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+outputs:
+  app:
+    path: /out/app
+build_dependencies:
+  - package: base
+    outputs: [image]
+containerfile: Containerfile
+`)
+	assertPlanError(t, root, `output "image" has mode "image" and cannot be used as a build dependency`)
+}
+
+func mustRead(t *testing.T, root, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
