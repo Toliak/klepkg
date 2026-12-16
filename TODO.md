@@ -6,7 +6,7 @@ Settled decisions:
 
 - Implementation language is **Go**, released as a static binary (`CGO_ENABLED=0`) for `linux/amd64` and `linux/arm64`.
 - The tool is distributed as an architecture-specific static binary verified by SHA-256; see `../kle-oss-bundle/TODO.md` for the bootstrap contract.
-- CLI surface: `init`, `configure`, `check`, `generate` (`--version` and `--help` included).
+- CLI surface: `init`, `configure`, `check`, `generate`, `schema` (`--version` and `--help` included).
 - Shared decisions and deferrals collected from the three TODOs are recorded in `../DETAILS.md` §16; this file lists tool-specific tasks only.
 
 ## Go conventions (mandatory)
@@ -35,6 +35,7 @@ Settled decisions:
 - [x] Reject malformed YAML, duplicate keys, unknown fields, and unsupported schema versions.
 - [x] Produce errors that identify the file and, where possible, YAML location and package/target.
 - [x] Add golden fixtures for valid and invalid inputs.
+- [x] Make the embedded `bundle.schema.json` the structural source of truth at runtime and expose it with `klepkg schema`.
 
 ## Loading and resolution (shared by `check` and `generate`)
 
@@ -56,6 +57,7 @@ Settled decisions:
 - [x] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [x] `check`: read-only, offline, no Podman, no writes.
 - [x] `generate`: run exactly the same validation, then emit the Makefile and build helper; offline, no Podman, no Make, no builds.
+- [x] `schema`: print the embedded bundle JSON Schema to stdout without reading bundle state.
 - [x] Use temporary files plus atomic renames; a failed `generate` must leave the previous valid Makefile untouched.
 
 ## Wrapper

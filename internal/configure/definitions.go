@@ -32,7 +32,7 @@ func loadDefinitions(root string) (*definitions, error) {
 		return nil, err
 	}
 
-	regexes, err := schema.ValidateVariables(decl.Config.Variables, bundlePath)
+	regexes, err := schema.CompileVariables(decl.Config.Variables, bundlePath)
 	if err != nil {
 		return nil, err
 	}

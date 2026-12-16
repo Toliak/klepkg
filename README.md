@@ -18,11 +18,24 @@ klepkg init [--update]          # materialize repositories and write the lock
 klepkg configure [--defaults]   # collect environment values
 klepkg check                    # validate offline; no writes or Podman
 klepkg generate                 # validate and write generated Makefile + helper
+klepkg schema                   # print the embedded bundle JSON Schema to stdout
 klepkg --version
 ```
 
 `check` and `generate` share one loader and resolver. `generate` writes through
 a temporary file and leaves the previous Makefile untouched on failure.
+
+`bundle.yaml` is validated against the embedded draft 2020-12 JSON Schema
+(`internal/schema/bundle.schema.json`), which is the structural source of truth
+for unknown fields, required properties, name patterns, enums, and local/git
+repository conditions. The loader additionally enforces semantic rules that
+JSON Schema cannot express, such as duplicate package or variable names,
+references between selected packages, and path safety. `klepkg schema` works
+outside a bundle and writes the exact embedded schema to stdout, for example:
+
+```sh
+./klepkgw klepkg:schema > bundle.schema.json
+```
 
 ## Bundle files
 

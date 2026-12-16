@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "klepkg bundle configuration",
+  "description": "Declarative configuration for a klepkg bundle.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "default_target", "targets", "repositories"],
+  "properties": {
+    "schema": {
+      "const": 1,
+      "description": "Bundle schema version."
+    },
+    "default_target": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Target used when a build does not name one explicitly."
+    },
+    "targets": {
+      "type": "object",
+      "minProperties": 1,
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._-]*$": {
+          "$ref": "#/$defs/target"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Build target definitions, keyed by target name."
+    },
+    "repositories": {
+      "type": "object",
+      "minProperties": 1,
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._-]*$": {
+          "$ref": "#/$defs/repository"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Package repositories, keyed by repository name."
+    },
+    "variables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/variable"
+      },
+      "description": "Configuration variable definitions."
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "description": "Safe identifier used for targets, repositories, packages, and variables."
+    },
+    "renames": {
+      "type": "object",
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._-]*$": {
+          "$ref": "#/$defs/name"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Dependency-name remapping to selected bundle-local package names."
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "base_image"],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Container platform for this target."
+        },
+        "base_image": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Pinned base image reference; may reference non-secret variables."
+        }
+      }
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["local", "git"],
+          "description": "Repository source type."
+        },
+        "path": {
+          "type": "string",
+          "description": "Bundle-relative path for a local repository."
+        },
+        "url": {
+          "type": "string",
+          "description": "Git repository URL."
+        },
+        "ref": {
+          "type": "string",
+          "description": "Git revision to check out; empty defaults to HEAD."
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/packageSelection"
+          },
+          "description": "Exhaustive package selections from this repository."
+        },
+        "rename_dependencies": {
+          "$ref": "#/$defs/renames"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "local"
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["path"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^$"
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "git"
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["url"],
+            "properties": {
+              "url": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "packageSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Package name within the repository."
+        },
+        "local_name": {
+          "type": "string",
+          "pattern": "^(|[A-Za-z0-9][A-Za-z0-9._-]*)$",
+          "description": "Optional bundle-local name; empty defaults to name."
+        },
+        "rename_dependencies": {
+          "$ref": "#/$defs/renames"
+        }
+      }
+    },
+    "variable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Variable name."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Prompt shown by klepkg configure."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["string", "secret", "bool", "path", "enum"],
+          "description": "Value type."
+        },
+        "default": {
+          "type": "string",
+          "description": "Non-secret default value."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Whether the value must be resolved before a build."
+        },
+        "validation": {
+          "type": "string",
+          "description": "Regular expression applied to resolved values."
+        },
+        "enum": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Allowed values when type is enum."
+        },
+        "scope": {
+          "type": "string",
+          "description": "Optional variable scope."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "enum"
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["enum"]
+          }
+        }
+      ]
+    }
+  }
+}

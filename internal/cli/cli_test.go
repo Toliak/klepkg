@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/toliak/klepkg/internal/schema"
 )
 
 func TestInitDoesNotCreateConfiguration(t *testing.T) {
@@ -33,5 +35,25 @@ func TestInitDoesNotCreateConfiguration(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "repositories.lock")); err != nil {
 		t.Fatalf("init did not write repositories.lock: %v", err)
+	}
+}
+
+func TestSchemaPrintsEmbeddedSchema(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Runner{Stdout: &stdout, Stderr: &stderr}
+	if code := runner.Run([]string{"schema"}); code != ExitOK {
+		t.Fatalf("schema exit = %d, stderr = %s", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("schema wrote to stderr: %s", stderr.String())
+	}
+	if !bytes.Equal(stdout.Bytes(), schema.BundleSchemaJSON()) {
+		t.Fatal("schema output does not match the embedded schema")
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := runner.Run([]string{"schema", "extra"}); code != ExitUsage {
+		t.Fatalf("schema extra argument exit = %d, want %d", code, ExitUsage)
 	}
 }

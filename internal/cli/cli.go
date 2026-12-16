@@ -11,6 +11,7 @@ import (
 	"github.com/toliak/klepkg/internal/generate"
 	"github.com/toliak/klepkg/internal/initpkg"
 	"github.com/toliak/klepkg/internal/resolve"
+	"github.com/toliak/klepkg/internal/schema"
 )
 
 const (
@@ -51,6 +52,8 @@ func (r Runner) Run(args []string) int {
 		return r.runCheck(args[1:])
 	case "generate":
 		return r.runGenerate(args[1:])
+	case "schema":
+		return r.runSchema(args[1:])
 	case "--version", "version":
 		fmt.Fprintln(r.Stdout, r.Version)
 		return ExitOK
@@ -71,7 +74,24 @@ Commands:
   init        Materialize repositories and write the lock
   configure   Collect environment values
   check       Validate the bundle without writing
-  generate    Validate and write generated/Makefile`)
+  generate    Validate and write generated/Makefile
+  schema      Print the embedded bundle JSON Schema to stdout`)
+}
+
+func (r Runner) runSchema(args []string) int {
+	fs := flag.NewFlagSet("schema", flag.ContinueOnError)
+	fs.SetOutput(r.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(r.Stderr, "klepkg schema: unexpected argument %q\n", fs.Arg(0))
+		return ExitUsage
+	}
+	if _, err := r.Stdout.Write(schema.BundleSchemaJSON()); err != nil {
+		return r.fail(err)
+	}
+	return ExitOK
 }
 
 func (r Runner) runInit(args []string) int {
