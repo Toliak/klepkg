@@ -283,6 +283,56 @@ def test_file_url_base_url_overrides_wrapper_config(tmp_path: Path) -> None:
     assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest
 
 
+def test_file_url_recopies_without_checksum(tmp_path: Path) -> None:
+    arch = host_arch()
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    asset = dist / f"klepkg-test-linux-{arch}"
+    asset.write_text("#!/bin/sh\nprintf 'version=one\\n'\n")
+    asset.chmod(0o755)
+
+    bundle = make_bundle(tmp_path, f"file://{dist}", "0" * 64)
+    (bundle / "klepkgw.conf").write_text(
+        "KLEPKG_VERSION=${KLEPKG_VERSION:-test}\n"
+        "KLEPKG_BASE_URL=${KLEPKG_BASE_URL:-file:///nonexistent}\n"
+        "KLEPKG_SHA256_AMD64=\n"
+        "KLEPKG_SHA256_ARM64=\n"
+    )
+    env = {"KLEPKG_BASE_URL": f"file://{dist}"}
+
+    first = run_wrapper(bundle, "klepkg:check", env=env)
+    assert first.returncode == 0, first.stderr
+    assert "version=one\n" in first.stdout
+
+    asset.write_text("#!/bin/sh\nprintf 'version=two\\n'\n")
+    second = run_wrapper(bundle, "klepkg:check", env=env)
+    assert second.returncode == 0, second.stderr
+    assert "version=two\n" in second.stdout
+    installed = bundle / ".tool" / "klepkg"
+    assert installed.read_text() == "#!/bin/sh\nprintf 'version=two\\n'\n"
+
+    asset.unlink()
+    third = run_wrapper(bundle, "klepkg:check", env=env)
+    assert third.returncode != 0
+    assert "failed to download" in third.stderr
+    assert "version=two" not in third.stdout
+
+
+def test_committed_file_url_still_requires_checksum(tmp_path: Path) -> None:
+    arch = host_arch()
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    asset = dist / f"klepkg-test-linux-{arch}"
+    asset.write_bytes(FAKE_TOOL)
+
+    bundle = make_bundle(tmp_path, f"file://{dist}", "0" * 64)
+    result = run_wrapper(bundle, "klepkg:check")
+
+    assert result.returncode != 0
+    assert "checksum verification failed" in result.stderr
+    assert not (bundle / ".tool" / "klepkg").exists()
+
+
 def test_file_url_requires_curl(tmp_path: Path) -> None:
     digest = hashlib.sha256(FAKE_TOOL).hexdigest()
 

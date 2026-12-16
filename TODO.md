@@ -65,7 +65,7 @@ Settled decisions:
 ## Wrapper
 
 - [x] Provide the canonical wrapper source at `wrapper/klepkgw`; bundles carry a self-contained copy and shell-compatible `klepkgw.conf`. No `klepkg` command installs or updates the wrapper.
-- [x] Dispatch generic `klepkg:*` pass-through commands with lazy acquisition of `.tool/klepkg`; prefer `curl`, fall back to `wget`, verify SHA-256 before execution, and install atomically.
+- [x] Dispatch generic `klepkg:*` pass-through commands with lazy acquisition of `.tool/klepkg`; prefer `curl`, fall back to `wget`, verify remote assets against pinned SHA-256 before execution, install atomically, and re-copy environment-supplied `file://` development assets without checksum verification.
 - [x] Dispatch `bundle:build` through `generated/Makefile` and `bundle:clean` directly, without acquiring or requiring the tool.
 - [x] Add wrapper tests in `test/e2e/test_klepkgw.py`; keep no wrapper test files in bundles.
 

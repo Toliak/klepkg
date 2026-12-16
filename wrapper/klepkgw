@@ -8,6 +8,10 @@ esac
 bundle_dir=$(CDPATH='' cd "$script_dir" && pwd)
 tool_dir="$bundle_dir/.tool"
 tool="$tool_dir/klepkg"
+env_base_url=
+if [ "${KLEPKG_BASE_URL+x}" = x ]; then
+  env_base_url=$KLEPKG_BASE_URL
+fi
 
 die() {
   printf 'klepkgw: %s\n' "$*" >&2
@@ -31,7 +35,15 @@ verify_sha() {
 }
 
 ensure_tool() {
-  command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify klepkg"
+  local_file=no
+  if [ -n "$env_base_url" ] && [ "$KLEPKG_BASE_URL" = "$env_base_url" ]; then
+    case $KLEPKG_BASE_URL in
+      file://*) local_file=yes ;;
+    esac
+  fi
+  if [ "$local_file" = no ]; then
+    command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify klepkg"
+  fi
   uname_m=$(uname -m)
   case $uname_m in
     x86_64)
@@ -46,9 +58,11 @@ ensure_tool() {
       die "unsupported host architecture \"$uname_m\"; supported: x86_64, aarch64, arm64"
       ;;
   esac
-  [ -n "$expected" ] || die "no SHA-256 is configured for linux-$arch in klepkgw.conf"
-  if [ -x "$tool" ] && verify_sha "$expected" "$tool"; then
-    return 0
+  if [ "$local_file" = no ]; then
+    [ -n "$expected" ] || die "no SHA-256 is configured for linux-$arch in klepkgw.conf"
+    if [ -x "$tool" ] && verify_sha "$expected" "$tool"; then
+      return 0
+    fi
   fi
   if command -v curl >/dev/null 2>&1; then
     downloader=curl
@@ -76,8 +90,10 @@ ensure_tool() {
   else
     wget -q -O "$tmp" "$url" || die "failed to download $url"
   fi
-  if ! printf '%s  %s\n' "$expected" "$tmp" | sha256sum -c -; then
-    die "checksum verification failed for $asset"
+  if [ "$local_file" = no ]; then
+    if ! printf '%s  %s\n' "$expected" "$tmp" | sha256sum -c -; then
+      die "checksum verification failed for $asset"
+    fi
   fi
   chmod 0755 "$tmp"
   mv -f "$tmp" "$tool"
