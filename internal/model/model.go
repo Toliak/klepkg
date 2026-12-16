@@ -15,23 +15,23 @@ const (
 
 // Bundle is the single declarative bundle configuration.
 type Bundle struct {
-	Schema        int                   `yaml:"schema"`
-	DefaultTarget string                `yaml:"default_target"`
-	Targets       map[string]Target     `yaml:"targets"`
-	Repositories  map[string]Repository `yaml:"repositories"`
+	Schema            int                         `yaml:"schema"`
+	DefaultTarget     string                      `yaml:"default_target"`
+	BuildEnvironments map[string]BuildEnvironment `yaml:"build_environments"`
+	Repositories      map[string]Repository       `yaml:"repositories"`
 }
 
-type Target struct {
-	Platform  string                     `yaml:"platform"`
-	Family    string                     `yaml:"family"`
-	BaseImage string                     `yaml:"base_image"`
-	Base      optional.Optional[BaseRef] `yaml:"base"`
+type BuildEnvironment struct {
+	BuildPlatform string                     `yaml:"build_platform"`
+	Family        string                     `yaml:"family"`
+	BaseImage     string                     `yaml:"base_image"`
+	Base          optional.Optional[BaseRef] `yaml:"base"`
 }
 
 type BaseRef struct {
-	Package string `yaml:"package"`
-	Output  string `yaml:"output"`
-	Target  string `yaml:"target"`
+	Package          string `yaml:"package"`
+	Output           string `yaml:"output"`
+	BuildEnvironment string `yaml:"build_environment"`
 }
 
 type Repository struct {
@@ -86,23 +86,28 @@ type ConfigFile struct {
 }
 
 type PackageInfo struct {
-	Schema            int               `yaml:"schema"`
-	Name              string            `yaml:"name"`
-	Version           string            `yaml:"version"`
-	Revision          string            `yaml:"revision"`
-	OutputType        string            `yaml:"output_type"`
-	Outputs           map[string]Output `yaml:"outputs"`
-	BuildDependencies []BuildDependency `yaml:"build_dependencies"`
-	Containerfile     string            `yaml:"containerfile"`
-	Containerfiles    map[string]string `yaml:"containerfiles"`
-	Families          []string          `yaml:"families"`
-	Platforms         []string          `yaml:"platforms"`
+	Schema            int                     `yaml:"schema"`
+	Name              string                  `yaml:"name"`
+	Version           string                  `yaml:"version"`
+	Revision          string                  `yaml:"revision"`
+	OutputType        string                  `yaml:"output_type"`
+	Outputs           map[string]Output       `yaml:"outputs"`
+	BuildDependencies []BuildDependency       `yaml:"build_dependencies"`
+	Containerfiles    []ContainerfileSelector `yaml:"containerfiles"`
+}
+
+type ContainerfileSelector struct {
+	File              string   `yaml:"file"`
+	Family            string   `yaml:"family"`
+	ArtifactPlatforms []string `yaml:"artifact_platforms"`
+	BuildPlatforms    []string `yaml:"build_platforms"`
 }
 
 type Output struct {
 	Path     string `yaml:"path"`
 	Mode     string `yaml:"mode"`
 	Filename string `yaml:"filename"`
+	Implicit bool   `yaml:"-"`
 }
 
 type BuildDependency struct {
@@ -134,22 +139,24 @@ type Plan struct {
 }
 
 type Node struct {
-	ID              string
-	Repository      string
-	Package         string
-	LocalName       string
-	PackageVersion  string
-	PackageRevision string
-	PackageDir      string
-	Target          string
-	Platform        string
-	BaseImage       string
-	BaseImageSource optional.Optional[BaseImageSource]
-	OutputType      string
-	Containerfile   string
-	Args            map[string]string
-	Outputs         map[string]Output
-	Dependencies    []ArtifactRef
+	ID               string
+	Repository       string
+	Package          string
+	LocalName        string
+	PackageVersion   string
+	PackageRevision  string
+	PackageDir       string
+	Target           string
+	BuildEnvironment string
+	BuildPlatform    string
+	Family           string
+	BaseImage        string
+	BaseImageSource  optional.Optional[BaseImageSource]
+	OutputType       string
+	Containerfile    string
+	Args             map[string]string
+	Outputs          map[string]Output
+	Dependencies     []ArtifactRef
 }
 
 type BaseImageSource struct {
@@ -171,6 +178,6 @@ type ArtifactRef struct {
 	Filename       string
 }
 
-func NodeID(repository, pkg, target string) string {
-	return repository + ":" + pkg + "@" + target
+func NodeID(repository, pkg, target, buildEnvironment string) string {
+	return repository + ":" + pkg + "@" + target + "@" + buildEnvironment
 }

@@ -41,9 +41,10 @@ the exact embedded schema to stdout, for example:
 
 ## Bundle files
 
-- `bundle.yaml` — single declarative configuration: package references, `targets`
-  (platform, optional compatibility family, and either a pinned base image or a
-  package-built base image reference), `repositories`, and default target
+- `bundle.yaml` — single declarative configuration: package references,
+  reusable `build_environments` (`build_platform`, `family`, and either a pinned
+  base image or a package-built image reference), `repositories`, and default
+  target
 - `bundle-config.yaml` — committed non-secret configuration values and wiring
   expressions keyed by bundle-local value name or `<local-package>/<ARG>`
 - `repositories.lock` — resolved external repository revisions
@@ -56,10 +57,12 @@ Package selections live under each repository in `bundle.yaml` and form the
 exhaustive set of packages in the build plan. Build dependencies are not
 selected automatically: every transitive dependency must also be listed.
 Packages present in a repository but omitted from the bundle are ignored.
-`repositories.lock` pins external repository revisions. Every target defined
-under `targets` is enabled; `default_target` must name one of them. A target's
-optional `family` defaults to its name; a target's `base` may reference an image
-output of a selected package built under a separate seed target.
+`repositories.lock` pins external repository revisions. A target is an
+artifact platform such as `linux/amd64` or `linux/arm64`; targets are derived
+from the explicit package Containerfile selectors and must be realizable by at
+least one build environment. `default_target` must name a derived target. A
+build environment's `base` may reference an image output of a selected package
+built under a separate seed build environment with the same `build_platform`.
 
 Each selected package has a bundle-local name (defaulting to its source name)
 and an optional `local_name`. Local names must be unique across the bundle.
@@ -68,21 +71,31 @@ names written in `INFO.yaml` to final local package names; package rules
 override repository rules. Package dependency entries contain package names
 only, without repository qualification.
 
-A package contains `INFO.yaml`, optional `ARG.yaml`, a `Containerfile` or
-target-specific Containerfiles, and optional `overlay/`. `INFO.yaml` may declare
-`families`/`platforms` compatibility allowlists (omitted means all) and
-`output_type`: `rootfs` (default) or `image`. Rootfs packages must end in an
-artifact-only stage (for example `FROM scratch AS artifact` copying declared
-outputs) because builds use local Podman `--output`; outputs are normally
-deterministic `.tar.zst` archives, or `mode: raw` byte-identical files. Image
-packages declare exactly one `mode: image` output; the build saves an OCI image
-archive under `out/` for use as a package-built target base image. Containerfile
-selection prefers an exact target entry, then a family entry, then the common
-`containerfile`. Build paths are `build/<target>/<local-package>/` and
-published paths `out/<target>/<local-package>/`.
+A package contains `INFO.yaml`, optional `ARG.yaml`, explicitly selected
+Containerfiles, and optional `overlay/`. `INFO.yaml` requires explicit
+`containerfiles` entries; each entry pairs a file with a `family`, supported
+`artifact_platforms`, and supported `build_platforms`. Compatibility and
+Containerfile selection are derived from those entries; overlapping Cartesian
+entries for the same `(family, artifact_platform, build_platform)` are errors.
+`output_type` is `rootfs` (default) or `image`. Rootfs packages must end in an
+artifact-only stage because builds use local Podman `--output`; outputs are
+normally deterministic `.tar.zst` archives, or `mode: raw` byte-identical files.
+When `outputs` is omitted, one implicit output named after the package is
+published: the complete exported rootfs archive, or one OCI image archive.
+Image packages declare exactly one `mode: image` output and require the target
+artifact platform to equal the selected build platform; the build saves an OCI
+archive under `out/` for use as a package-built base image.
+
+Recipes receive both `KLEPKG_BUILD_PLATFORM`/`KLEPKG_BUILD_OS`/`KLEPKG_BUILD_ARCH`
+(and variant) and `KLEPKG_ARTIFACT_PLATFORM`/`KLEPKG_ARTIFACT_OS`/`KLEPKG_ARTIFACT_ARCH`
+(and variant) as reserved build arguments. Native and cross builds share one
+target per artifact platform; a host selects the unique native build
+environment or `BUILD_ENVIRONMENT=<name>` selects one explicitly. Build paths are
+`build/<target-slug>/<build-environment>/<local-package>/` and published paths
+`out/<target-slug>/<build-environment>/<local-package>/`.
 
 Dependency packages are passed as named Podman build contexts
-`deps_<dependency-name>=out/<target>/<local-package>/`. The package Containerfile
+`deps_<dependency-name>=out/<target-slug>/<build-environment>/<local-package>/`. The package Containerfile
 consumes them with `COPY --from=deps_<dependency-name>` or `RUN --mount=...`;
 archive artifacts remain `.tar.zst` files and raw artifacts remain files. The
 tool does not copy or pre-extract dependency trees.
@@ -132,10 +145,9 @@ Keys containing `/` are package-scoped variables; unqualified keys are
 bundle-local values (never prompted and not auto-passed as build ARGs). In
 bundle scope `${NAME}` refers to a bundle-local value and `${package/ARG}` to a
 package variable. References resolve recursively with cycle detection, and
-secret-tainted values may not leak into non-secret values, target fields,
+secret-tainted values may not leak into non-secret values, build-environment fields,
 build ARGs, generated files, logs, or manifests. Explicit values in
-`bundle-config.yaml` override package defaults. `bundle.yaml` targets may also
-use `${...}` expansions.
+`bundle-config.yaml` override package defaults. `bundle.yaml` build environments may also use `${...}` expansions.
 
 `klepkg configure` loads package `ARG.yaml` definitions, prompts for package
 variables not supplied by expressions, and writes non-secret overrides to
@@ -222,11 +234,12 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/klepkg-test-lin
 KLEPKG_E2E=1 KLEPKG_BIN="$PWD/dist/klepkg-test-linux-amd64" uv --directory test run --locked pytest e2e -v
 ```
 
-The fixture covers multiple targets, dependency chains, multiple artifacts, raw
-passthrough, bundle-local renaming and dependency context aliases, artifact-only
-exports, family/platform target compatibility, a package-built target base
-image, all-packages/TARGET=all builds, no-op rebuilds, target-specific rebuilds,
-and failed build cleanup.
+The fixture covers multiple artifact targets, a cross-compiled artifact target,
+dependency chains, multiple artifacts, raw passthrough, bundle-local renaming
+and dependency context aliases, explicit Containerfile selection, artifact-only
+exports, a package-built base image, build-environment selection,
+all-packages/TARGET=all builds, no-op rebuilds, target-specific rebuilds, and
+failed build cleanup.
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
 environment-supplied `file://` re-copying without checksum verification,
 committed `file://` checksum enforcement, dispatch, and

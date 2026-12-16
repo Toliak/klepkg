@@ -2,8 +2,11 @@ schema: 1
 name: middle
 version: "1.0.0"
 revision: "1"
-families: [target-a, target-b]
-containerfile: Containerfile
+containerfiles:
+  - file: Containerfile
+    family: alpine
+    artifact_platforms: [linux/amd64, linux/arm64]
+    build_platforms: [linux/amd64]
 outputs:
   note:
     path: /out/extra-note.txt

@@ -24,7 +24,7 @@ usage() {
     '' \
     'Commands:' \
     '  klepkg:<command>              Run klepkg; the tool is acquired lazily' \
-    '  bundle:build [PACKAGE=<name>] [TARGET=<name>]' \
+    '  bundle:build [PACKAGE=<name>] [TARGET=<name>] [BUILD_ENVIRONMENT=<name>]' \
     '                                Build selected package(s) through generated/Makefile' \
     '  bundle:clean                  Remove build, out, and generated outputs' \
     '  help                          Show this help'

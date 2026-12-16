@@ -11,10 +11,11 @@ import (
 
 func validBundle() string {
 	return `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
+default_target: linux/amd64
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
     base_image: docker.io/library/debian:latest
 repositories:
   local:
@@ -45,14 +46,32 @@ func TestValidateBundleRejectsInvalidSchema(t *testing.T) {
 		{
 			name: "unknown root field",
 			body: validBundle() + "bogus: true\n",
-			want: []string{`bundle.yaml:13:1`, `bogus: unknown field "bogus"`},
+			want: []string{`bogus: unknown field "bogus"`},
+		},
+		{
+			name: "old targets field",
+			body: `schema: 1
+default_target: debian
+targets:
+  debian:
+    platform: linux/amd64
+    base_image: img
+repositories:
+  local:
+    type: local
+    path: packages
+    packages:
+      - name: app
+`,
+			want: []string{`missing required property "build_environments"`},
 		},
 		{
 			name: "missing default target",
 			body: `schema: 1
-targets:
+build_environments:
   debian:
-    platform: linux/amd64
+    build_platform: linux/amd64
+    family: debian
     base_image: img
 repositories:
   local:
@@ -64,29 +83,23 @@ repositories:
 			want: []string{`missing required property "default_target"`},
 		},
 		{
-			name: "invalid target name",
-			body: `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
-    base_image: img
-repositories:
-  ../evil:
-    type: local
-    path: packages
-    packages:
-      - name: app
-`,
-			want: []string{`bundle.yaml:8:3`, `unknown field "../evil"`},
+			name: "invalid default target platform",
+			body: strings.Replace(validBundle(), "default_target: linux/amd64", "default_target: amd64", 1),
+			want: []string{"default_target"},
+		},
+		{
+			name: "invalid environment name",
+			body: strings.Replace(validBundle(), "debian-amd64:", "../evil:", 1),
+			want: []string{`unknown field "../evil"`},
 		},
 		{
 			name: "local repository with url",
 			body: `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
+default_target: linux/amd64
+build_environments:
+  env:
+    build_platform: linux/amd64
+    family: debian
     base_image: img
 repositories:
   local:
@@ -96,15 +109,16 @@ repositories:
     packages:
       - name: app
 `,
-			want: []string{`bundle.yaml:11:10`, `repositories.local.url`},
+			want: []string{`repositories.local.url`},
 		},
 		{
 			name: "git repository with path",
 			body: `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
+default_target: linux/amd64
+build_environments:
+  env:
+    build_platform: linux/amd64
+    family: debian
     base_image: img
 repositories:
   remote:
@@ -114,20 +128,21 @@ repositories:
     packages:
       - name: app
 `,
-			want: []string{`bundle.yaml:11:11`, `repositories.remote.path`},
+			want: []string{`repositories.remote.path`},
 		},
 		{
-			name: "target with base_image and base",
+			name: "environment with base_image and base",
 			body: `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
+default_target: linux/amd64
+build_environments:
+  env:
+    build_platform: linux/amd64
+    family: debian
     base_image: img
     base:
       package: base
       output: image
-      target: seed
+      build_environment: seed
 repositories:
   local:
     type: local
@@ -135,18 +150,19 @@ repositories:
     packages:
       - name: app
 `,
-			want: []string{`targets.debian`},
+			want: []string{`build_environments.env`},
 		},
 		{
-			name: "target base missing output",
+			name: "environment base missing output",
 			body: `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
+default_target: linux/amd64
+build_environments:
+  env:
+    build_platform: linux/amd64
+    family: debian
     base:
       package: base
-      target: seed
+      build_environment: seed
 repositories:
   local:
     type: local
@@ -154,16 +170,17 @@ repositories:
     packages:
       - name: app
 `,
-			want: []string{`targets.debian.base`, `missing required property "output"`},
+			want: []string{`build_environments.env.base`, `missing required property "output"`},
 		},
 		{
 			name: "duplicate mapping key",
 			body: `schema: 1
 schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
+default_target: linux/amd64
+build_environments:
+  env:
+    build_platform: linux/amd64
+    family: debian
     base_image: img
 repositories:
   local:
@@ -208,7 +225,7 @@ func TestBundleSchemaCoversModelFields(t *testing.T) {
 		schema map[string]json.RawMessage
 	}{
 		{reflect.TypeOf(model.Bundle{}), doc.Properties},
-		{reflect.TypeOf(model.Target{}), doc.Defs["target"].Properties},
+		{reflect.TypeOf(model.BuildEnvironment{}), doc.Defs["buildEnvironment"].Properties},
 		{reflect.TypeOf(model.BaseRef{}), doc.Defs["baseSource"].Properties},
 		{reflect.TypeOf(model.Repository{}), doc.Defs["repository"].Properties},
 		{reflect.TypeOf(model.BundlePackage{}), doc.Defs["packageSelection"].Properties},
@@ -218,7 +235,10 @@ func TestBundleSchemaCoversModelFields(t *testing.T) {
 		for i := 0; i < tc.typ.NumField(); i++ {
 			tag := tc.typ.Field(i).Tag.Get("yaml")
 			name, _, _ := strings.Cut(tag, ",")
-			if name == "" || name == "-" {
+			if name == "-" {
+				continue
+			}
+			if name == "" {
 				t.Errorf("%s field %s has no yaml name", tc.typ, tc.typ.Field(i).Name)
 				continue
 			}

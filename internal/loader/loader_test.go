@@ -17,10 +17,11 @@ func writeBundle(t *testing.T, root, body string) {
 }
 
 const minimalBundle = `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
+default_target: linux/amd64
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
     base_image: docker.io/library/debian:latest
 repositories:
   local:
@@ -50,11 +51,44 @@ func TestExpandUndefinedVariable(t *testing.T) {
 func TestSelectContainerfileEscape(t *testing.T) {
 	dir := t.TempDir()
 	info := &model.PackageInfo{
-		Name:          "app",
-		Containerfile: "../escape.Containerfile",
+		Name: "app",
+		Containerfiles: []model.ContainerfileSelector{{
+			File:              "../escape.Containerfile",
+			Family:            "debian",
+			ArtifactPlatforms: []string{"linux/amd64"},
+			BuildPlatforms:    []string{"linux/amd64"},
+		}},
 	}
-	if _, err := SelectContainerfile(dir, info, "debian", "debian"); err == nil {
+	if _, err := SelectContainerfile(dir, info, "debian", "linux/amd64", "linux/amd64"); err == nil {
 		t.Fatal("expected error for escaping Containerfile")
+	}
+}
+
+func TestValidateContainerfileSelectorsCollision(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Containerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info := &model.PackageInfo{
+		Name: "app",
+		Containerfiles: []model.ContainerfileSelector{
+			{
+				File:              "Containerfile",
+				Family:            "debian",
+				ArtifactPlatforms: []string{"linux/amd64", "linux/arm64"},
+				BuildPlatforms:    []string{"linux/amd64"},
+			},
+			{
+				File:              "Containerfile",
+				Family:            "debian",
+				ArtifactPlatforms: []string{"linux/arm64"},
+				BuildPlatforms:    []string{"linux/amd64"},
+			},
+		},
+	}
+	err := validateContainerfileSelectors(dir, info)
+	if err == nil || !strings.Contains(err.Error(), "collides") || !strings.Contains(err.Error(), "linux/arm64") {
+		t.Fatalf("expected collision error, got %v", err)
 	}
 }
 
@@ -69,6 +103,46 @@ args:
 	}
 	if _, err := LoadArgFile(dir); err == nil {
 		t.Fatal("expected error for reserved BASE_IMAGE")
+	}
+}
+
+func TestLoadArgFileReservedKlepkgPrefix(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ARG.yaml"), []byte(`schema: 1
+args:
+  KLEPKG_ARTIFACT_ARCH:
+    default: amd64
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadArgFile(dir); err == nil || !strings.Contains(err.Error(), "reserved KLEPKG_ prefix") {
+		t.Fatalf("expected reserved prefix error, got %v", err)
+	}
+}
+
+func TestLoadPackageImplicitOutput(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Containerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "INFO.yaml"), []byte(`schema: 1
+name: app
+version: "1"
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := LoadPackageInfo(dir, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, ok := info.Outputs["app"]
+	if !ok || !out.Implicit || out.Mode != model.OutputModeArchive || out.Path != "" {
+		t.Fatalf("unexpected implicit output: %#v", info.Outputs)
 	}
 }
 
@@ -188,41 +262,39 @@ func TestSecretReferenceIsRejected(t *testing.T) {
 	}
 }
 
-func TestSelectContainerfileFamilyPrecedence(t *testing.T) {
+func TestSelectContainerfileExplicitSelection(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"common", "family", "exact"} {
+	for _, name := range []string{"a", "b"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("FROM scratch\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	info := &model.PackageInfo{
-		Name:          "app",
-		Containerfile: "common",
-		Containerfiles: map[string]string{
-			"debian": "family",
-			"os":     "exact",
+		Name: "app",
+		Containerfiles: []model.ContainerfileSelector{
+			{
+				File:              "a",
+				Family:            "debian",
+				ArtifactPlatforms: []string{"linux/amd64"},
+				BuildPlatforms:    []string{"linux/amd64"},
+			},
+			{
+				File:              "b",
+				Family:            "debian",
+				ArtifactPlatforms: []string{"linux/arm64"},
+				BuildPlatforms:    []string{"linux/amd64"},
+			},
 		},
 	}
-	got, err := SelectContainerfile(dir, info, "os", "debian")
-	if err != nil {
-		t.Fatal(err)
+	got, err := SelectContainerfile(dir, info, "debian", "linux/amd64", "linux/amd64")
+	if err != nil || filepath.Base(got) != "a" {
+		t.Fatalf("amd64 selection = %q, %v", got, err)
 	}
-	if filepath.Base(got) != "exact" {
-		t.Fatalf("exact target selection = %q, want exact", got)
+	got, err = SelectContainerfile(dir, info, "debian", "linux/arm64", "linux/amd64")
+	if err != nil || filepath.Base(got) != "b" {
+		t.Fatalf("arm64 selection = %q, %v", got, err)
 	}
-	got, err = SelectContainerfile(dir, info, "other", "debian")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filepath.Base(got) != "family" {
-		t.Fatalf("family selection = %q, want family", got)
-	}
-	delete(info.Containerfiles, "debian")
-	got, err = SelectContainerfile(dir, info, "other", "debian")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filepath.Base(got) != "common" {
-		t.Fatalf("common selection = %q, want common", got)
+	if _, err := SelectContainerfile(dir, info, "debian", "darwin/arm64", "linux/amd64"); err == nil {
+		t.Fatal("expected error for unconfigured variant")
 	}
 }

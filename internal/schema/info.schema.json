@@ -8,7 +8,7 @@
     "schema",
     "name",
     "version",
-    "outputs"
+    "containerfiles"
   ],
   "properties": {
     "schema": {
@@ -38,7 +38,7 @@
     },
     "outputs": {
       "type": "object",
-      "description": "Named package outputs."
+      "description": "Named package outputs; omitted means one implicit output named after the package."
     },
     "build_dependencies": {
       "type": "array",
@@ -47,38 +47,13 @@
       },
       "description": "Build-time package dependencies."
     },
-    "containerfile": {
-      "type": "string",
-      "description": "Common Containerfile relative path."
-    },
     "containerfiles": {
-      "type": "object",
-      "patternProperties": {
-        "^[A-Za-z0-9][A-Za-z0-9._-]*$": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "description": "Target- or family-specific Containerfile paths."
-    },
-    "families": {
       "type": "array",
       "minItems": 1,
-      "uniqueItems": true,
       "items": {
-        "$ref": "#/$defs/name"
+        "$ref": "#/$defs/containerfileSelector"
       },
-      "description": "Target families supported by this package; omitted means all."
-    },
-    "platforms": {
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "pattern": "^[^/\\s]+/[^/\\s]+$"
-      },
-      "description": "Container platforms supported by this package; omitted means all."
+      "description": "Explicit Containerfile selectors and supported platform combinations."
     }
   },
   "allOf": [
@@ -129,6 +104,50 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
       "description": "Safe identifier used for packages, outputs, families, and dependency names."
+    },
+    "platform": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?$",
+      "description": "Canonical platform in os/arch or os/arch/variant form."
+    },
+    "containerfileSelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "family",
+        "artifact_platforms",
+        "build_platforms"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Package-relative Containerfile path."
+        },
+        "family": {
+          "$ref": "#/$defs/name",
+          "description": "Build environment family supported by this recipe."
+        },
+        "artifact_platforms": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/platform"
+          },
+          "description": "Artifact platforms supported by this selector."
+        },
+        "build_platforms": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/platform"
+          },
+          "description": "Build platforms supported by this selector."
+        }
+      }
     },
     "rootfsOutput": {
       "type": "object",

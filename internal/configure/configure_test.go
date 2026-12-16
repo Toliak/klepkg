@@ -11,10 +11,11 @@ import (
 )
 
 const defaultBundleSkeleton = `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
+default_target: linux/amd64
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
     base_image: docker.io/library/debian:latest
 repositories:
   local:

@@ -2,9 +2,11 @@ schema: 1
 name: derived-app
 version: "1.0.0"
 revision: "1"
-families: [derived]
 containerfiles:
-  derived: Containerfile
+  - file: Containerfile
+    family: derived
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
 outputs:
   data:
     path: /out/derived.txt

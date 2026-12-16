@@ -1,19 +1,17 @@
 schema: 1
-default_target: target-a
-targets:
-  target-a:
-    platform: linux/amd64
+default_target: linux/amd64
+build_environments:
+  alpine-amd64:
+    build_platform: linux/amd64
+    family: alpine
     base_image: docker.io/library/alpine:3.24
-  target-b:
-    platform: linux/amd64
-    base_image: docker.io/library/alpine:3.24
-  target-c:
-    platform: linux/amd64
+  derived-amd64:
+    build_platform: linux/amd64
     family: derived
     base:
       package: image-base
       output: image
-      target: target-a
+      build_environment: alpine-amd64
 repositories:
   local:
     type: local

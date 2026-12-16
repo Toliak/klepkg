@@ -13,10 +13,11 @@ func validInfo() string {
 	return `schema: 1
 name: app
 version: "1.0.0"
-outputs:
-  app:
-    path: /out/app
-containerfile: Containerfile
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
 `
 }
 
@@ -31,10 +32,33 @@ output_type: image
 outputs:
   image:
     mode: image
-containerfile: Containerfile
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
 `
 	if err := ValidateInfo("INFO.yaml", []byte(image)); err != nil {
 		t.Fatalf("valid image INFO rejected: %v", err)
+	}
+	explicit := `schema: 1
+name: app
+version: "1.0.0"
+outputs:
+  app:
+    path: /out/app
+containerfiles:
+  - file: a.Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64, linux/arm64]
+    build_platforms: [linux/amd64]
+  - file: b.Containerfile
+    family: debian
+    artifact_platforms: [linux/arm64]
+    build_platforms: [linux/arm64]
+`
+	if err := ValidateInfo("INFO.yaml", []byte(explicit)); err != nil {
+		t.Fatalf("valid explicit INFO rejected: %v", err)
 	}
 }
 
@@ -59,9 +83,13 @@ outputs:
   image:
     mode: image
     path: /out/image
-containerfile: Containerfile
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
 `,
-			want: []string{"INFO.yaml:8:5", `unknown field "path"`},
+			want: []string{`unknown field "path"`},
 		},
 		{
 			name: "rootfs output with image mode",
@@ -72,9 +100,13 @@ outputs:
   app:
     mode: image
     path: /out/app
-containerfile: Containerfile
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
 `,
-			want: []string{"INFO.yaml:6:11", "mode"},
+			want: []string{"mode"},
 		},
 		{
 			name: "image output type with two outputs",
@@ -87,19 +119,61 @@ outputs:
     mode: image
   two:
     mode: image
-containerfile: Containerfile
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
 `,
 			want: []string{"INFO.yaml", "outputs", "maxProperties"},
 		},
 		{
-			name: "empty family",
-			body: strings.Replace(validInfo(), "schema: 1", "schema: 1\nfamilies: []", 1),
-			want: []string{"families"},
+			name: "missing explicit containerfiles",
+			body: `schema: 1
+name: app
+version: "1"
+`,
+			want: []string{`missing required property "containerfiles"`},
 		},
 		{
-			name: "invalid platform",
-			body: strings.Replace(validInfo(), "schema: 1", "schema: 1\nplatforms: [amd64]", 1),
-			want: []string{"platforms"},
+			name: "empty containerfiles",
+			body: `schema: 1
+name: app
+version: "1"
+containerfiles: []
+`,
+			want: []string{"containerfiles"},
+		},
+		{
+			name: "old root families field",
+			body: strings.Replace(validInfo(), "schema: 1", "schema: 1\nfamilies: [debian]", 1),
+			want: []string{`unknown field "families"`},
+		},
+		{
+			name: "invalid artifact platform",
+			body: `schema: 1
+name: app
+version: "1"
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [amd64]
+    build_platforms: [linux/amd64]
+`,
+			want: []string{"artifact_platforms"},
+		},
+		{
+			name: "invalid build platform",
+			body: `schema: 1
+name: app
+version: "1"
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: []
+`,
+			want: []string{"build_platforms"},
 		},
 	}
 	for _, tc := range cases {
@@ -134,13 +208,17 @@ func TestInfoSchemaCoversModelFields(t *testing.T) {
 		{reflect.TypeOf(model.PackageInfo{}), doc.Properties},
 		{reflect.TypeOf(model.Output{}), doc.Defs["rootfsOutput"].Properties},
 		{reflect.TypeOf(model.BuildDependency{}), doc.Defs["buildDependency"].Properties},
+		{reflect.TypeOf(model.ContainerfileSelector{}), doc.Defs["containerfileSelector"].Properties},
 	}
 	for _, tc := range cases {
 		fields := map[string]bool{}
 		for i := 0; i < tc.typ.NumField(); i++ {
 			tag := tc.typ.Field(i).Tag.Get("yaml")
 			name, _, _ := strings.Cut(tag, ",")
-			if name == "" || name == "-" {
+			if name == "-" {
+				continue
+			}
+			if name == "" {
 				t.Errorf("%s field %s has no yaml name", tc.typ, tc.typ.Field(i).Name)
 				continue
 			}

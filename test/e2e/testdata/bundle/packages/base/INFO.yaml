@@ -2,10 +2,15 @@ schema: 1
 name: base
 version: "1.0.0"
 revision: "1"
-families: [target-a, target-b]
 containerfiles:
-  target-a: target-a.Containerfile
-  target-b: target-b.Containerfile
+  - file: target-a.Containerfile
+    family: alpine
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+  - file: target-b.Containerfile
+    family: alpine
+    artifact_platforms: [linux/arm64]
+    build_platforms: [linux/amd64]
 outputs:
   data:
     path: /out/data

@@ -3,7 +3,10 @@ package generate
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,40 +40,49 @@ func testPlan(t *testing.T) *model.Plan {
 	baseDir, baseContainerfile := makePackage("base")
 	appDir, appContainerfile := makePackage("app")
 
-	baseID := model.NodeID("local", "base", "debian")
-	appID := model.NodeID("local", "app", "debian")
+	baseID := model.NodeID("local", "base", "linux/amd64", "debian-amd64")
+	appID := model.NodeID("local", "app", "linux/amd64", "debian-amd64")
 
 	base := &model.Node{
-		ID:              baseID,
-		Repository:      "local",
-		Package:         "base",
-		LocalName:       "base",
-		PackageVersion:  "1.0",
-		PackageRevision: "1",
-		PackageDir:      baseDir,
-		Target:          "debian",
-		Platform:        "linux/amd64",
-		BaseImage:       "docker.io/library/debian@sha256:abc",
-		Containerfile:   baseContainerfile,
-		Args:            map[string]string{"BASE_IMAGE": "docker.io/library/debian@sha256:abc", "FOO": "bar"},
+		ID:               baseID,
+		Repository:       "local",
+		Package:          "base",
+		LocalName:        "base",
+		PackageVersion:   "1.0",
+		PackageRevision:  "1",
+		PackageDir:       baseDir,
+		Target:           "linux/amd64",
+		BuildEnvironment: "debian-amd64",
+		BuildPlatform:    "linux/amd64",
+		Family:           "debian",
+		BaseImage:        "docker.io/library/debian@sha256:abc",
+		Containerfile:    baseContainerfile,
+		Args: map[string]string{
+			"BASE_IMAGE":            "docker.io/library/debian@sha256:abc",
+			"KLEPKG_BUILD_PLATFORM": "linux/amd64",
+			"KLEPKG_ARTIFACT_ARCH":  "amd64",
+			"FOO":                   "bar",
+		},
 		Outputs: map[string]model.Output{
 			"lib": {Path: "/out/lib", Mode: model.OutputModeArchive},
 			"src": {Path: "/out/src.tar.gz", Mode: model.OutputModeRaw, Filename: "src.tar.gz"},
 		},
 	}
 	app := &model.Node{
-		ID:              appID,
-		Repository:      "local",
-		Package:         "app",
-		LocalName:       "app",
-		PackageVersion:  "1.0",
-		PackageRevision: "1",
-		PackageDir:      appDir,
-		Target:          "debian",
-		Platform:        "linux/amd64",
-		BaseImage:       "docker.io/library/debian@sha256:abc",
-		Containerfile:   appContainerfile,
-		Args:            map[string]string{"BASE_IMAGE": "docker.io/library/debian@sha256:abc"},
+		ID:               appID,
+		Repository:       "local",
+		Package:          "app",
+		LocalName:        "app",
+		PackageVersion:   "1.0",
+		PackageRevision:  "1",
+		PackageDir:       appDir,
+		Target:           "linux/amd64",
+		BuildEnvironment: "debian-amd64",
+		BuildPlatform:    "linux/amd64",
+		Family:           "debian",
+		BaseImage:        "docker.io/library/debian@sha256:abc",
+		Containerfile:    appContainerfile,
+		Args:             map[string]string{"BASE_IMAGE": "docker.io/library/debian@sha256:abc"},
 		Outputs: map[string]model.Output{
 			"bin": {Path: "/out/bin", Mode: model.OutputModeArchive},
 		},
@@ -81,7 +93,7 @@ func testPlan(t *testing.T) *model.Plan {
 	}
 
 	return &model.Plan{
-		DefaultTarget: "debian",
+		DefaultTarget: "linux/amd64",
 		Nodes:         map[string]*model.Node{baseID: base, appID: app},
 		Order:         []string{baseID, appID},
 	}
@@ -96,6 +108,7 @@ func TestRenderRejectsUnsafeNames(t *testing.T) {
 		{"dot package", func(p *model.Plan) { p.Nodes[p.Order[0]].Package = "." }},
 		{"dot local package", func(p *model.Plan) { p.Nodes[p.Order[0]].LocalName = "." }},
 		{"dotdot target", func(p *model.Plan) { p.Nodes[p.Order[0]].Target = ".." }},
+		{"slash build environment", func(p *model.Plan) { p.Nodes[p.Order[0]].BuildEnvironment = "../escape" }},
 		{"slash artifact", func(p *model.Plan) {
 			n := p.Nodes[p.Order[0]]
 			n.Outputs["../escape"] = model.Output{Path: "/out/x", Mode: model.OutputModeArchive}
@@ -111,6 +124,7 @@ func TestRenderRejectsUnsafeNames(t *testing.T) {
 			n := p.Nodes[p.Order[1]]
 			n.Dependencies[0].DependencyName = "../escape"
 		}},
+		{"missing explicit containerfile", func(p *model.Plan) { p.Nodes[p.Order[0]].Containerfile = "" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -143,17 +157,39 @@ func TestRenderDeterministic(t *testing.T) {
 		"SHELL := /bin/sh",
 		".ONESHELL:",
 		"KLEPKG_HELPER :=",
-		"build/debian/base/.stamp",
-		"build/debian/app/.stamp",
+		"select-environment 'debian-amd64=linux/amd64'",
+		"DEFAULT_TARGET := linux/amd64",
+		"STAMP__debian-amd64__linux-amd64__app := build/linux-amd64/debian-amd64/app/.stamp",
+		"ALL_STAMPS__debian-amd64 :=",
+		"build/linux-amd64/debian-amd64/base/.stamp",
+		"build/linux-amd64/debian-amd64/app/.stamp",
 		"--context 'deps_base'",
 		"--artifact 'lib' 'archive' '/out/lib' 'lib.tar.zst'",
+		"--manifest-build-environment 'debian-amd64'",
+		"--build-platform 'linux/amd64'",
+		"--artifact-platform 'linux/amd64'",
+		"--arg 'KLEPKG_BUILD_PLATFORM=linux/amd64'",
 		"CONFIG_PREREQ := $(wildcard bundle-config.yaml)",
 		" $(CONFIG_PREREQ)",
-		"build/debian/base/.stamp",
 	} {
 		if !bytes.Contains(first, []byte(want)) {
-			t.Fatalf("Render output missing %q", want)
+			t.Fatalf("Render output missing %q:\n%s", want, first)
 		}
+	}
+}
+
+func TestRenderImplicitRootfsOutput(t *testing.T) {
+	plan := testPlan(t)
+	node := plan.Nodes[plan.Order[0]]
+	node.Outputs = map[string]model.Output{
+		"base": {Mode: model.OutputModeArchive, Implicit: true},
+	}
+	rendered, err := Render(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(rendered, []byte("--artifact 'base' 'archive' '' 'base.tar.zst'")) {
+		t.Fatalf("implicit rootfs artifact missing:\n%s", rendered)
 	}
 }
 
@@ -235,32 +271,36 @@ func TestRenderImageOutputAndPackageBase(t *testing.T) {
 	if err := os.WriteFile(containerfile, []byte("FROM ${BASE_IMAGE}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	baseID := model.NodeID("local", "base", "seed")
-	appID := model.NodeID("local", "app", "production")
+	baseID := model.NodeID("local", "base", "linux/amd64", "seed-env")
+	appID := model.NodeID("local", "app", "linux/arm64", "production-env")
 	base := &model.Node{
-		ID:            baseID,
-		Repository:    "local",
-		Package:       "base",
-		LocalName:     "base",
-		Target:        "seed",
-		Platform:      "linux/amd64",
-		BaseImage:     "docker.io/library/debian:latest",
-		OutputType:    model.OutputTypeImage,
-		Containerfile: containerfile,
-		Args:          map[string]string{"BASE_IMAGE": "docker.io/library/debian:latest"},
+		ID:               baseID,
+		Repository:       "local",
+		Package:          "base",
+		LocalName:        "base",
+		Target:           "linux/amd64",
+		BuildEnvironment: "seed-env",
+		BuildPlatform:    "linux/amd64",
+		Family:           "debian",
+		BaseImage:        "docker.io/library/debian:latest",
+		OutputType:       model.OutputTypeImage,
+		Containerfile:    containerfile,
+		Args:             map[string]string{"BASE_IMAGE": "docker.io/library/debian:latest"},
 		Outputs: map[string]model.Output{
 			"image": {Mode: model.OutputModeImage},
 		},
 	}
 	app := &model.Node{
-		ID:            appID,
-		Repository:    "local",
-		Package:       "app",
-		LocalName:     "app",
-		Target:        "production",
-		Platform:      "linux/amd64",
-		OutputType:    model.OutputTypeRootfs,
-		Containerfile: containerfile,
+		ID:               appID,
+		Repository:       "local",
+		Package:          "app",
+		LocalName:        "app",
+		Target:           "linux/arm64",
+		BuildEnvironment: "production-env",
+		BuildPlatform:    "linux/amd64",
+		Family:           "debian",
+		OutputType:       model.OutputTypeRootfs,
+		Containerfile:    containerfile,
 		Outputs: map[string]model.Output{
 			"data": {Path: "/out/data", Mode: model.OutputModeArchive},
 		},
@@ -273,7 +313,7 @@ func TestRenderImageOutputAndPackageBase(t *testing.T) {
 		}),
 	}
 	plan := &model.Plan{
-		DefaultTarget: "production",
+		DefaultTarget: "linux/arm64",
 		Nodes:         map[string]*model.Node{baseID: base, appID: app},
 		Order:         []string{baseID, appID},
 	}
@@ -283,11 +323,11 @@ func TestRenderImageOutputAndPackageBase(t *testing.T) {
 	}
 	text := string(rendered)
 	for _, want := range []string{
-		"ALL_STAMPS := build/seed/base/.stamp build/production/app/.stamp",
-		"TARGET_STAMPS__production := build/production/app/.stamp",
-		"PACKAGE_STAMPS__app := build/production/app/.stamp",
-		"build/seed/base/.stamp",
-		"--base-image-archive 'out/seed/base/image.oci.tar'",
+		"ALL_STAMPS__production-env := build/linux-arm64/production-env/app/.stamp",
+		"TARGET_STAMPS__production-env__linux-arm64 := build/linux-arm64/production-env/app/.stamp",
+		"PACKAGE_STAMPS__production-env__app := build/linux-arm64/production-env/app/.stamp",
+		"build/linux-amd64/seed-env/base/.stamp",
+		"--base-image-archive 'out/linux-amd64/seed-env/base/image.oci.tar'",
 		"--output-type 'image'",
 		"--artifact 'image' 'image' '' 'image.oci.tar'",
 	} {
@@ -295,11 +335,8 @@ func TestRenderImageOutputAndPackageBase(t *testing.T) {
 			t.Fatalf("rendered Makefile missing %q:\n%s", want, text)
 		}
 	}
-	if bytes.Contains(rendered, []byte("--base-image 'docker.io")) && bytes.Contains(rendered, []byte(appID)) {
-		// The base node legitimately uses --base-image; the consuming app must not.
-	}
-	appRule := text[bytes.Index(rendered, []byte("build/production/app/.stamp:")):]
-	if !bytes.Contains([]byte(appRule), []byte("--base-image-archive 'out/seed/base/image.oci.tar'")) {
+	appRule := text[bytes.Index(rendered, []byte("build/linux-arm64/production-env/app/.stamp:")):]
+	if !bytes.Contains([]byte(appRule), []byte("--base-image-archive 'out/linux-amd64/seed-env/base/image.oci.tar'")) {
 		t.Fatal("consumer rule does not use package base archive")
 	}
 }
@@ -314,5 +351,32 @@ func TestRenderRejectsInvalidImageOutputType(t *testing.T) {
 	node.Outputs = map[string]model.Output{"image": {Path: "/out/image", Mode: model.OutputModeImage}}
 	if _, err := Render(plan); err == nil {
 		t.Fatal("Render succeeded for image output with path")
+	}
+}
+
+func TestHelperSelectEnvironment(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("host platform mapping is linux-only")
+	}
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "klepkg-build.sh")
+	if err := os.WriteFile(helper, RenderHelper(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	host := "linux/" + runtime.GOARCH
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command("sh", append([]string{helper, "select-environment"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	got, err := run("native="+host, "other=linux/other")
+	if err != nil || got != "native" {
+		t.Fatalf("select unique native environment = %q, %v", got, err)
+	}
+	if _, err := run("other=linux/other"); err == nil {
+		t.Fatal("expected no-match error")
+	}
+	if _, err := run("one="+host, "two="+host); err == nil {
+		t.Fatal("expected ambiguous-match error")
 	}
 }

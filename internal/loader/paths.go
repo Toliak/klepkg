@@ -42,38 +42,114 @@ func resolveWithin(root, rel string) (string, error) {
 	return full, nil
 }
 
-// SelectContainerfile returns the absolute Containerfile for a package/target.
-// An exact target entry wins, then a family entry, then the common containerfile.
-// The selected file must stay inside the package directory and must exist.
-func SelectContainerfile(pkgDir string, info *model.PackageInfo, target, family string) (string, error) {
-	rel := info.Containerfile
-	if v, ok := info.Containerfiles[target]; ok && v != "" {
-		rel = v
-	} else if family != "" && family != target {
-		if v, ok := info.Containerfiles[family]; ok && v != "" {
-			rel = v
+type containerfileVariant struct {
+	family           string
+	artifactPlatform string
+	buildPlatform    string
+}
+
+type containerfileOwner struct {
+	index int
+	file  string
+}
+
+func validateContainerfileSelectors(pkgDir string, info *model.PackageInfo) error {
+	if len(info.Containerfiles) == 0 {
+		return fmt.Errorf("package %q: at least one Containerfile selector is required", info.Name)
+	}
+	seen := map[containerfileVariant]containerfileOwner{}
+	for i, selector := range info.Containerfiles {
+		if !ValidName(selector.Family) {
+			return fmt.Errorf("Containerfile selector %d: invalid family %q", i+1, selector.Family)
+		}
+		if len(selector.ArtifactPlatforms) == 0 || len(selector.BuildPlatforms) == 0 {
+			return fmt.Errorf("Containerfile selector %d: artifact_platforms and build_platforms must not be empty", i+1)
+		}
+		if _, err := resolveContainerfilePath(pkgDir, info.Name, selector.File); err != nil {
+			return fmt.Errorf("Containerfile selector %d: %w", i+1, err)
+		}
+		for _, artifact := range selector.ArtifactPlatforms {
+			if _, err := model.ParsePlatform(artifact); err != nil {
+				return fmt.Errorf("Containerfile selector %d: artifact_platforms: %w", i+1, err)
+			}
+		}
+		for _, build := range selector.BuildPlatforms {
+			if _, err := model.ParsePlatform(build); err != nil {
+				return fmt.Errorf("Containerfile selector %d: build_platforms: %w", i+1, err)
+			}
+		}
+		for _, artifact := range selector.ArtifactPlatforms {
+			for _, build := range selector.BuildPlatforms {
+				key := containerfileVariant{family: selector.Family, artifactPlatform: artifact, buildPlatform: build}
+				if prev, exists := seen[key]; exists {
+					return fmt.Errorf(
+						"Containerfile selector %d (%q) collides with selector %d (%q) for family %q, artifact platform %q, build platform %q",
+						i+1, selector.File, prev.index, prev.file, key.family, key.artifactPlatform, key.buildPlatform,
+					)
+				}
+				seen[key] = containerfileOwner{index: i + 1, file: selector.File}
+			}
 		}
 	}
+	return nil
+}
+
+// MatchContainerfile returns the selector file for an exact family and platform tuple.
+func MatchContainerfile(info *model.PackageInfo, family, artifactPlatform, buildPlatform string) (string, bool) {
+	for _, selector := range info.Containerfiles {
+		if selector.Family != family {
+			continue
+		}
+		if !containsString(selector.ArtifactPlatforms, artifactPlatform) || !containsString(selector.BuildPlatforms, buildPlatform) {
+			continue
+		}
+		return selector.File, true
+	}
+	return "", false
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+// SelectContainerfile returns the explicit Containerfile for a package variant.
+func SelectContainerfile(pkgDir string, info *model.PackageInfo, family, artifactPlatform, buildPlatform string) (string, error) {
+	rel, ok := MatchContainerfile(info, family, artifactPlatform, buildPlatform)
+	if !ok {
+		return "", fmt.Errorf(
+			"package %q: no Containerfile configured for family %q, artifact platform %q, build platform %q",
+			info.Name, family, artifactPlatform, buildPlatform,
+		)
+	}
+	return resolveContainerfilePath(pkgDir, info.Name, rel)
+}
+
+func resolveContainerfilePath(pkgDir, packageName, rel string) (string, error) {
 	if rel == "" {
-		return "", fmt.Errorf("package %q: no Containerfile configured for target %q", info.Name, target)
+		return "", fmt.Errorf("package %q: Containerfile path must not be empty", packageName)
 	}
 	if filepath.IsAbs(rel) {
-		return "", fmt.Errorf("package %q: Containerfile %q must be relative", info.Name, rel)
+		return "", fmt.Errorf("package %q: Containerfile %q must be relative", packageName, rel)
 	}
 	full := filepath.Join(pkgDir, filepath.Clean(rel))
 	r, err := filepath.Rel(pkgDir, full)
 	if err != nil {
-		return "", fmt.Errorf("package %q: Containerfile %q: %w", info.Name, rel, err)
+		return "", fmt.Errorf("package %q: Containerfile %q: %w", packageName, rel, err)
 	}
 	if r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("package %q: Containerfile %q escapes the package directory", info.Name, rel)
+		return "", fmt.Errorf("package %q: Containerfile %q escapes the package directory", packageName, rel)
 	}
 	st, err := os.Stat(full)
 	if err != nil {
-		return "", fmt.Errorf("package %q: Containerfile %q: %w", info.Name, rel, err)
+		return "", fmt.Errorf("package %q: Containerfile %q: %w", packageName, rel, err)
 	}
 	if !st.Mode().IsRegular() {
-		return "", fmt.Errorf("package %q: Containerfile %q is not a regular file", info.Name, rel)
+		return "", fmt.Errorf("package %q: Containerfile %q is not a regular file", packageName, rel)
 	}
 	return full, nil
 }
@@ -146,9 +222,16 @@ func validateFilename(name string) error {
 	return nil
 }
 
-func validateOutputs(infoPath string, outputs map[string]model.Output, outputType string) (map[string]model.Output, error) {
+func validateOutputs(infoPath string, outputs map[string]model.Output, outputType, packageName string) (map[string]model.Output, error) {
 	if len(outputs) == 0 {
-		return nil, fmt.Errorf("%s: at least one output is required", infoPath)
+		if outputType == model.OutputTypeImage {
+			return map[string]model.Output{
+				packageName: {Mode: model.OutputModeImage, Implicit: true},
+			}, nil
+		}
+		return map[string]model.Output{
+			packageName: {Mode: model.OutputModeArchive, Implicit: true},
+		}, nil
 	}
 	if outputType == model.OutputTypeImage && len(outputs) != 1 {
 		return nil, fmt.Errorf("%s: image output type requires exactly one output", infoPath)
@@ -170,6 +253,7 @@ func validateOutputs(infoPath string, outputs map[string]model.Output, outputTyp
 				return nil, fmt.Errorf("%s: output %q: image outputs must not set path or filename", infoPath, name)
 			}
 			out.Mode = mode
+			out.Implicit = false
 			result[name] = out
 			continue
 		}
@@ -194,6 +278,7 @@ func validateOutputs(infoPath string, outputs map[string]model.Output, outputTyp
 			}
 		}
 		out.Mode = mode
+		out.Implicit = false
 		result[name] = out
 	}
 	return result, nil

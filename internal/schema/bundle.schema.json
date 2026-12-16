@@ -7,7 +7,7 @@
   "required": [
     "schema",
     "default_target",
-    "targets",
+    "build_environments",
     "repositories"
   ],
   "properties": {
@@ -16,20 +16,19 @@
       "description": "Bundle schema version."
     },
     "default_target": {
-      "type": "string",
-      "pattern": "\\S",
-      "description": "Target used when a build does not name one explicitly."
+      "$ref": "#/$defs/platform",
+      "description": "Artifact platform used when a build does not name a target explicitly."
     },
-    "targets": {
+    "build_environments": {
       "type": "object",
       "minProperties": 1,
       "patternProperties": {
         "^[A-Za-z0-9][A-Za-z0-9._-]*$": {
-          "$ref": "#/$defs/target"
+          "$ref": "#/$defs/buildEnvironment"
         }
       },
       "additionalProperties": false,
-      "description": "Build target definitions, keyed by target name."
+      "description": "Reusable build environments, keyed by environment name."
     },
     "repositories": {
       "type": "object",
@@ -47,7 +46,12 @@
     "name": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-      "description": "Safe identifier used for targets, repositories, packages, and variables."
+      "description": "Safe identifier used for environments, repositories, packages, and variables."
+    },
+    "platform": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?$",
+      "description": "Canonical platform in os/arch or os/arch/variant form."
     },
     "renames": {
       "type": "object",
@@ -59,30 +63,30 @@
       "additionalProperties": false,
       "description": "Dependency-name remapping to selected bundle-local package names."
     },
-    "target": {
+    "buildEnvironment": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "platform"
+        "build_platform",
+        "family"
       ],
       "properties": {
-        "platform": {
-          "type": "string",
-          "pattern": "\\S",
-          "description": "Container platform for this target."
+        "build_platform": {
+          "$ref": "#/$defs/platform",
+          "description": "Container execution platform for build stages."
         },
         "family": {
           "$ref": "#/$defs/name",
-          "description": "Compatibility family; defaults to the target name when omitted."
+          "description": "Recipe compatibility family for this build environment."
         },
         "base_image": {
           "type": "string",
           "pattern": "\\S",
-          "description": "Pinned base image reference; may reference non-secret variables."
+          "description": "Pinned builder base image reference; may reference non-secret variables."
         },
         "base": {
           "$ref": "#/$defs/baseSource",
-          "description": "Base image produced by a selected package."
+          "description": "Builder base image produced by a selected package."
         }
       },
       "oneOf": [
@@ -234,20 +238,20 @@
       "required": [
         "package",
         "output",
-        "target"
+        "build_environment"
       ],
       "properties": {
         "package": {
           "$ref": "#/$defs/name",
-          "description": "Bundle-local package name that produces the base image."
+          "description": "Bundle-local package name that produces the image output."
         },
         "output": {
           "$ref": "#/$defs/name",
           "description": "Image output name declared by that package."
         },
-        "target": {
+        "build_environment": {
           "$ref": "#/$defs/name",
-          "description": "Seed target used to build the base-image package."
+          "description": "Seed build environment used to build the base-image package."
         }
       }
     }

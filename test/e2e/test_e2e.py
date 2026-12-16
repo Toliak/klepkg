@@ -48,6 +48,8 @@ def run(
 def make(
     root: Path, *args: str, check: bool = True
 ) -> subprocess.CompletedProcess[str]:
+    if not any(arg.startswith("BUILD_ENVIRONMENT=") for arg in args):
+        args = (*args, "BUILD_ENVIRONMENT=alpine-amd64")
     return run(root, [MAKE, "-f", "generated/Makefile", *args], check=check)
 
 
@@ -140,22 +142,38 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert not (root / "build").exists(), "generate created build state"
 
     make(root, "-j", "2")
+    make(root, "-j", "2", "BUILD_ENVIRONMENT=derived-amd64")
 
-    assert read_text(root / "out/target-a/base/seed/seed.txt") == "seed\n"
-    assert read_text(root / "out/target-a/middle/note/note.txt") == "note\n"
-    extra_note = root / "out/target-a/extra-middle/note/extra-note.txt"
+    assert (
+        read_text(root / "out/linux-amd64/alpine-amd64/base/seed/seed.txt") == "seed\n"
+    )
+    assert (
+        read_text(root / "out/linux-amd64/alpine-amd64/middle/note/note.txt")
+        == "note\n"
+    )
+    extra_note = root / "out/linux-amd64/alpine-amd64/extra-middle/note/extra-note.txt"
     assert read_text(extra_note) == "extra-note\n"
-    aliased = root / "out/target-b/aliased-app/result/result.txt"
+    aliased = root / "out/linux-arm64/alpine-amd64/aliased-app/result/result.txt"
     assert read_text(aliased) == "extra-note\n"
-    assert (root / "out/target-a/image-base/image.oci.tar").is_file()
-    assert read_text(root / "out/target-c/derived-app/data/derived.txt") == "derived\n"
+    assert (root / "out/linux-amd64/alpine-amd64/image-base/image.oci.tar").is_file()
+    assert (
+        read_text(root / "out/linux-amd64/derived-amd64/derived-app/data/derived.txt")
+        == "derived\n"
+    )
 
     target_a_dir = root / "extracted" / "target-a-app"
     target_b_dir = root / "extracted" / "target-b-app"
-    extract_archive(root / "out/target-a/app/data.tar.zst", target_a_dir)
-    extract_archive(root / "out/target-b/app/data.tar.zst", target_b_dir)
+    extract_archive(
+        root / "out/linux-amd64/alpine-amd64/app/data.tar.zst", target_a_dir
+    )
+    extract_archive(
+        root / "out/linux-arm64/alpine-amd64/app/data.tar.zst", target_b_dir
+    )
 
-    for label, directory in (("target-a", target_a_dir), ("target-b", target_b_dir)):
+    for label, directory in (
+        ("linux/amd64", target_a_dir),
+        ("linux/arm64", target_b_dir),
+    ):
         middle_dir = root / "extracted" / f"{label}-middle"
         base_dir = root / "extracted" / f"{label}-base"
         extract_archive(directory / "middle-data.tar.zst", middle_dir)
@@ -172,55 +190,75 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert stamp_times(root) == stamps, "no-op build modified one or more stamps"
     make(root, "build")
     make(root, "build", "TARGET=all")
-    make(root, "build", "PACKAGE=derived-app", "TARGET=target-c")
-    make(root, "build", "PACKAGE=derived-app", "TARGET=all")
+    make(
+        root,
+        "build",
+        "PACKAGE=derived-app",
+        "TARGET=linux/amd64",
+        "BUILD_ENVIRONMENT=derived-amd64",
+    )
+    make(
+        root,
+        "build",
+        "PACKAGE=derived-app",
+        "TARGET=all",
+        "BUILD_ENVIRONMENT=derived-amd64",
+    )
     assert stamp_times(root) == stamps, "all-packages build modified stamps"
-    unknown = make(root, "build", "PACKAGE=missing", "TARGET=target-a", check=False)
+    unknown = make(root, "build", "PACKAGE=missing", "TARGET=linux/amd64", check=False)
     assert unknown.returncode != 0 and "unknown package/target" in unknown.stderr
 
     middle_a = root / "packages/middle/target-a.Containerfile"
-    changed_ns = stamps["target-a/middle"] + 1_000_000
+    changed_ns = stamps["linux-amd64/alpine-amd64/middle"] + 1_000_000
     os.utime(middle_a, ns=(changed_ns, changed_ns))
     make(root, "-j", "2")
     after = stamp_times(root)
-    assert_changed(stamps, after, "target-a/middle", "target-a/app")
+    assert_changed(
+        stamps, after, "linux-amd64/alpine-amd64/middle", "linux-amd64/alpine-amd64/app"
+    )
     assert_unchanged(
         stamps,
         after,
-        "target-b/base",
-        "target-b/middle",
-        "target-b/app",
-        "target-a/extra-middle",
-        "target-a/aliased-app",
+        "linux-arm64/alpine-amd64/base",
+        "linux-arm64/alpine-amd64/middle",
+        "linux-arm64/alpine-amd64/app",
+        "linux-amd64/alpine-amd64/extra-middle",
+        "linux-amd64/alpine-amd64/aliased-app",
     )
 
     base_containerfile = root / "packages/image-base/Containerfile"
-    base_changed_ns = after["target-a/image-base"] + 1_000_000
+    base_changed_ns = after["linux-amd64/alpine-amd64/image-base"] + 1_000_000
     os.utime(base_containerfile, ns=(base_changed_ns, base_changed_ns))
     make(root, "-j", "2")
+    make(root, "-j", "2", "BUILD_ENVIRONMENT=derived-amd64")
     after_base = stamp_times(root)
-    assert_changed(after, after_base, "target-a/image-base", "target-c/derived-app")
+    assert_changed(
+        after,
+        after_base,
+        "linux-amd64/alpine-amd64/image-base",
+        "linux-amd64/derived-amd64/derived-app",
+    )
     assert_unchanged(
         after,
         after_base,
-        "target-a/base",
-        "target-a/middle",
-        "target-a/app",
-        "target-b/base",
-        "target-b/middle",
-        "target-b/app",
+        "linux-amd64/alpine-amd64/base",
+        "linux-amd64/alpine-amd64/middle",
+        "linux-amd64/alpine-amd64/app",
+        "linux-arm64/alpine-amd64/base",
+        "linux-arm64/alpine-amd64/middle",
+        "linux-arm64/alpine-amd64/app",
     )
 
     before_failure = stamp_times(root)
     app_a = root / "packages/app/target-a.Containerfile"
     original = app_a.read_text()
     app_a.write_text(original + "\nRUN false\n")
-    failed = make(root, "build/target-a/app/.stamp", check=False)
+    failed = make(root, "build/linux-amd64/alpine-amd64/app/.stamp", check=False)
     assert failed.returncode != 0, (
         "failing build unexpectedly succeeded\n"
         f"stdout:\n{failed.stdout}\nstderr:\n{failed.stderr}"
     )
-    assert not (root / "build/target-a/app/.stamp").exists(), (
+    assert not (root / "build/linux-amd64/alpine-amd64/app/.stamp").exists(), (
         "failed build left a successful stamp behind"
     )
     after_failure = stamp_times(root)
@@ -228,15 +266,15 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         before_failure,
         after_failure,
         "failed build must not update other stamps",
-        "target-a/base",
-        "target-a/middle",
+        "linux-amd64/alpine-amd64/base",
+        "linux-amd64/alpine-amd64/middle",
     )
     assert_unchanged(
         before_failure,
         after_failure,
-        "target-b/base",
-        "target-b/middle",
-        "target-b/app",
+        "linux-arm64/alpine-amd64/base",
+        "linux-arm64/alpine-amd64/middle",
+        "linux-arm64/alpine-amd64/app",
     )
 
     app_a.write_text(original)
@@ -245,15 +283,15 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         "FROM scratch AS artifact", "RUN rm -rf /out/data\nFROM scratch AS artifact"
     )
     app_a.write_text(broken)
-    missing = make(root, "build/target-a/app/.stamp", check=False)
+    missing = make(root, "build/linux-amd64/alpine-amd64/app/.stamp", check=False)
     assert missing.returncode != 0, "missing declared output unexpectedly succeeded"
     assert "missing declared archive output: data" in missing.stderr, missing.stderr
-    assert not (root / "build/target-a/app/.stamp").exists(), (
+    assert not (root / "build/linux-amd64/alpine-amd64/app/.stamp").exists(), (
         "missing output left a successful stamp behind"
     )
-    assert (root / "out/target-a/app/data.tar.zst").is_file(), (
+    assert (root / "out/linux-amd64/alpine-amd64/app/data.tar.zst").is_file(), (
         "failed missing-output build removed the previous artifact"
     )
     app_a.write_text(original)
 
-    make(root, "build/target-a/app/.stamp")
+    make(root, "build/linux-amd64/alpine-amd64/app/.stamp")

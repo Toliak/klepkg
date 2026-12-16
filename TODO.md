@@ -1,6 +1,6 @@
 # klepkg TODO
 
-Status: initial implementation complete, including bundle-local package naming, artifact-only rootfs builds, image outputs, package-built base images, target compatibility families, all-packages builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `../DETAILS.md` §16; implementation details are summarized in §17.
+Status: initial implementation complete, including bundle-local package naming, artifact-only rootfs builds, image outputs, package-built base images, cross-compiled artifact targets with reusable build environments, explicit Containerfile selectors, implicit whole-rootfs outputs, all-packages builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `../DETAILS.md` §16; implementation details are summarized in §17.
 
 Settled decisions:
 
@@ -31,7 +31,7 @@ Settled decisions:
 
 ## Schemas
 
-- [x] Define versioned schemas for `bundle.yaml` (with `targets` and `repositories` sections), `bundle-config.yaml`, `repositories.lock`, `INFO.yaml`, and `ARG.yaml`.
+- [x] Define versioned schemas for `bundle.yaml` (with `build_environments` and `repositories` sections), `bundle-config.yaml`, `repositories.lock`, `INFO.yaml`, and `ARG.yaml`.
 - [x] Reject malformed YAML, duplicate keys, unknown fields, and unsupported schema versions.
 - [x] Produce errors that identify the file and, where possible, YAML location and package/target.
 - [x] Add golden fixtures for valid and invalid inputs.
@@ -41,14 +41,14 @@ Settled decisions:
 
 - [x] Implement one loader/resolver used by both commands; no duplicate validation paths.
 - [x] Load local `packages/` and external repository descriptions.
-- [x] Treat target configuration as authoritative for `BASE_IMAGE` and platform; reserve `BASE_IMAGE` so package ARGs cannot conflict.
+- [x] Treat build-environment configuration as authoritative for `BASE_IMAGE` and build platform; derive one target per artifact platform; reserve `BASE_IMAGE` and `KLEPKG_*` so package ARGs cannot conflict.
 - [x] Define ARG precedence between targets, bundle config, and `ARG.yaml`.
-- [x] Resolve target-family/platform compatibility and Containerfile selection (exact target, family, common) and `overlay/`.
+- [x] Resolve explicit Containerfile selectors over `(family, artifact_platform, build_platform)` with tuple-collision errors and `overlay/`.
 - [x] Resolve package `output_type` (`rootfs`/`image`) and package-built target base images built under seed targets.
 - [x] Reject incompatible dependencies, incompatible base packages, target base cycles, and image outputs selected as build dependencies.
 - [x] Validate output declarations: unique names, valid in-container paths, file or directory.
 - [x] Validate dependency artifact selections against the referenced package's outputs.
-- [x] Expand build nodes per package/target; resolve dependencies within target scope.
+- [x] Expand build nodes per package/target/build-environment variant; resolve dependencies within the same variant.
 - [x] Detect missing packages, cycles, ambiguous names, cross-target dependencies, and output collisions.
 - [x] Resolve configured values when loading `bundle.yaml`, so a target can reference a configured base image; secret-typed variables are excluded from expansion.
 - [x] Produce a deterministic resolved build plan.
@@ -91,7 +91,7 @@ Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<A
 - [x] Pass dependency package outputs as named Podman build contexts `deps_<dependency-name>=out/<target>/<local-package>/`; dependents consume published artifact files directly without host staging or extraction (§7, §16, items 11, 13-14).
 - [x] Generate compact per-node Makefile invocations and a deterministic generated shell helper; rootfs builds use artifact-only final Containerfile stages with local Podman `--build-context`, `--output type=local,dest=...`, `--build-arg BASE_IMAGE=...`, and target platform; image builds publish an OCI archive and consuming nodes load it for `BASE_IMAGE`.
 - [x] Support optional `PACKAGE` (all packages for `TARGET`), `TARGET=all`, and `PACKAGE=<name> TARGET=all` via generated stamp aggregates with explicit unknown-selection errors.
-- [x] Generate flattened `build/<target>/<local-package>/` and `out/<target>/<local-package>/` paths, `.tar.zst` creation or byte-identical raw copies, hashes, manifests with source provenance, and atomic publication; no successful stamp or partial output on failure.
+- [x] Generate flattened `build/<target-slug>/<build-environment>/<local-package>/` and matching `out/` paths, `.tar.zst` creation or byte-identical raw copies, implicit whole-rootfs outputs, hashes, manifests with source/platform provenance, and atomic publication; no successful stamp or partial output on failure.
 - [x] Add rebuild dependencies on recipes, overlays, Containerfiles, targets, ARG values, and dependency artifacts.
 - [x] Keep it non-recursive, deterministic, inspectable, and executable with `make -j`.
 - [x] Ensure the result parses no YAML and invokes neither `klepkg` nor Git.

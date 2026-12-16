@@ -51,9 +51,47 @@ need_tmp() {
 	[ -n "$tmp" ] || die "internal error: build option before --work"
 }
 
+select_environment() {
+	[ "$#" -gt 0 ] || die "select-environment requires at least one environment"
+	uname_s=$(uname -s)
+	case "$uname_s" in
+		Linux) host_os=linux ;;
+		Darwin) host_os=darwin ;;
+		*) die "unsupported host operating system: $uname_s" ;;
+	esac
+	uname_m=$(uname -m)
+	case "$uname_m" in
+		x86_64|amd64) host_arch=amd64 ;;
+		aarch64|arm64) host_arch=arm64 ;;
+		*) die "unsupported host architecture: $uname_m" ;;
+	esac
+	host_platform="$host_os/$host_arch"
+	match=''
+	match_count=0
+	for spec in "$@"; do
+		env_name=${spec%%=*}
+		env_platform=${spec#*=}
+		if [ "$env_platform" = "$host_platform" ]; then
+			match=$env_name
+			match_count=$((match_count + 1))
+		fi
+	done
+	if [ "$match_count" -eq 0 ]; then
+		die "no build environment matches host platform $host_platform; set BUILD_ENVIRONMENT explicitly"
+	fi
+	if [ "$match_count" -gt 1 ]; then
+		die "multiple build environments match host platform $host_platform; set BUILD_ENVIRONMENT explicitly"
+	fi
+	printf '%s\n' "$match"
+}
+
 [ "$#" -gt 0 ] || die "usage: klepkg-build.sh build ..."
 command_name=$1
 shift
+if [ "$command_name" = "select-environment" ]; then
+	select_environment "$@"
+	exit 0
+fi
 [ "$command_name" = "build" ] || die "unsupported helper command: $command_name"
 
 target=''
@@ -62,7 +100,9 @@ manifest_target=''
 manifest_package=''
 manifest_repository=''
 manifest_source_package=''
-platform=''
+manifest_build_environment=''
+build_platform=''
+artifact_platform=''
 base_image=''
 base_image_archive=''
 base_image_tag=''
@@ -106,9 +146,19 @@ while [ "$#" -gt 0 ]; do
 		manifest_source_package=$2
 		shift 2
 		;;
-	--platform)
-		[ "$#" -ge 2 ] || die "--platform requires a value"
-		platform=$2
+	--manifest-build-environment)
+		[ "$#" -ge 2 ] || die "--manifest-build-environment requires a value"
+		manifest_build_environment=$2
+		shift 2
+		;;
+	--build-platform)
+		[ "$#" -ge 2 ] || die "--build-platform requires a value"
+		build_platform=$2
+		shift 2
+		;;
+	--artifact-platform)
+		[ "$#" -ge 2 ] || die "--artifact-platform requires a value"
+		artifact_platform=$2
 		shift 2
 		;;
 	--base-image)
@@ -186,7 +236,9 @@ done
 [ -n "$manifest_package" ] || die "missing --manifest-package"
 [ -n "$manifest_repository" ] || die "missing --manifest-repository"
 [ -n "$manifest_source_package" ] || die "missing --manifest-source-package"
-[ -n "$platform" ] || die "missing --platform"
+[ -n "$manifest_build_environment" ] || die "missing --manifest-build-environment"
+[ -n "$build_platform" ] || die "missing --build-platform"
+[ -n "$artifact_platform" ] || die "missing --artifact-platform"
 [ -n "$output_type" ] || output_type=rootfs
 case "$output_type" in
 	rootfs|image) ;;
@@ -248,7 +300,7 @@ if [ -n "$base_image_archive" ]; then
 	podman load -i "$base_image_archive" >/dev/null
 	base_image="$base_image_tag"
 fi
-set -- podman build --platform "$platform" --build-arg "BASE_IMAGE=$base_image"
+set -- podman build --platform "$build_platform" --build-arg "BASE_IMAGE=$base_image"
 i=1
 while [ "$i" -le "$arg_count" ]; do
 	IFS= read -r arg_value < "$tmp/args/$i"
@@ -306,6 +358,11 @@ while [ "$i" -le "$art_count" ]; do
 		hash=${hash%% *}
 		;;
 	archive)
+		if [ -n "$artifact_path" ]; then
+			src="$export_dir/${artifact_path#/}"
+		else
+			src="$export_dir"
+		fi
 		[ -e "$src" ] || die "missing declared archive output: $artifact_name"
 		tarball="$tmp/$artifact_name.tar"
 		if [ -d "$src" ]; then
@@ -356,6 +413,9 @@ done
 	printf '  "schema": 1,\n'
 	printf '  "package": "%s",\n' "$manifest_package"
 	printf '  "target": "%s",\n' "$manifest_target"
+	printf '  "artifact_platform": "%s",\n' "$artifact_platform"
+	printf '  "build_platform": "%s",\n' "$build_platform"
+	printf '  "build_environment": "%s",\n' "$manifest_build_environment"
 	printf '  "repository": "%s",\n' "$manifest_repository"
 	printf '  "source_package": "%s",\n' "$manifest_source_package"
 	printf '  "artifacts": [%s],\n' "$artifacts_json"

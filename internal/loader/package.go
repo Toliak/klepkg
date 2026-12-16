@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/toliak/klepkg/internal/model"
 	"github.com/toliak/klepkg/internal/schema"
@@ -25,11 +26,14 @@ func LoadPackageInfo(dir, expectedName string) (*model.PackageInfo, error) {
 	if info.Name != expectedName {
 		return nil, fmt.Errorf("%s: package name %q does not match expected %q", infoPath, info.Name, expectedName)
 	}
+	if err := validateContainerfileSelectors(dir, &info); err != nil {
+		return nil, fmt.Errorf("%s: %w", infoPath, err)
+	}
 	outputType := info.OutputType
 	if outputType == "" {
 		outputType = model.OutputTypeRootfs
 	}
-	outputs, err := validateOutputs(infoPath, info.Outputs, outputType)
+	outputs, err := validateOutputs(infoPath, info.Outputs, outputType, info.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +62,11 @@ func LoadArgFile(dir string) (*model.ArgFile, error) {
 	}
 	if _, reserved := af.Args["BASE_IMAGE"]; reserved {
 		return nil, fmt.Errorf("%s: BASE_IMAGE is reserved and must not be declared", argPath)
+	}
+	for name := range af.Args {
+		if strings.HasPrefix(name, "KLEPKG_") {
+			return nil, fmt.Errorf("%s: ARG name %q uses reserved KLEPKG_ prefix", argPath, name)
+		}
 	}
 	normalized := make(map[string]model.ArgSpec, len(af.Args))
 	for name, spec := range af.Args {
