@@ -59,10 +59,14 @@ func LoadArgFile(dir string) (*model.ArgFile, error) {
 	if _, reserved := af.Args["BASE_IMAGE"]; reserved {
 		return nil, fmt.Errorf("%s: BASE_IMAGE is reserved and must not be declared", argPath)
 	}
-	for name := range af.Args {
-		if !ValidName(name) {
-			return nil, fmt.Errorf("%s: invalid ARG name %q", argPath, name)
+	normalized := make(map[string]model.ArgSpec, len(af.Args))
+	for name, spec := range af.Args {
+		checked, err := validateArgSpec(argPath, name, spec)
+		if err != nil {
+			return nil, err
 		}
+		normalized[name] = checked
 	}
+	af.Args = normalized
 	return &af, nil
 }

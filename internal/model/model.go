@@ -19,7 +19,6 @@ type Bundle struct {
 	DefaultTarget string                `yaml:"default_target"`
 	Targets       map[string]Target     `yaml:"targets"`
 	Repositories  map[string]Repository `yaml:"repositories"`
-	Variables     []Variable            `yaml:"variables"`
 }
 
 type Target struct {
@@ -61,15 +60,24 @@ type LockedRepository struct {
 	Commit string `yaml:"commit"`
 }
 
+type Choice struct {
+	Name  string `yaml:"name" json:"name"`
+	Value string `yaml:"value" json:"value"`
+}
+
 type Variable struct {
-	Name       string   `yaml:"name"`
-	Prompt     string   `yaml:"prompt"`
-	Type       string   `yaml:"type"`
-	Default    string   `yaml:"default"`
-	Required   bool     `yaml:"required"`
-	Validation string   `yaml:"validation"`
-	Enum       []string `yaml:"enum"`
-	Scope      string   `yaml:"scope"`
+	ID          string
+	Package     string
+	Name        string
+	Prompt      string
+	Type        string
+	Default     string
+	Required    bool
+	Validate    string
+	Enum        []string
+	Choices     []Choice
+	AllowCustom bool
+	SourcePath  string
 }
 
 type ConfigFile struct {
@@ -109,9 +117,14 @@ type ArgFile struct {
 }
 
 type ArgSpec struct {
-	Default  string `yaml:"default"`
-	Required bool   `yaml:"required"`
-	Validate string `yaml:"validate"`
+	Prompt      string                  `yaml:"prompt"`
+	Type        string                  `yaml:"type"`
+	Default     string                  `yaml:"default"`
+	Required    bool                    `yaml:"required"`
+	Validate    string                  `yaml:"validate"`
+	Enum        []string                `yaml:"enum"`
+	Choices     []Choice                `yaml:"choices"`
+	AllowCustom optional.Optional[bool] `yaml:"allow_custom"`
 }
 
 type Plan struct {

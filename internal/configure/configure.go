@@ -2,16 +2,16 @@ package configure
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/toliak/klepkg/internal/loader"
 	"github.com/toliak/klepkg/internal/model"
 )
 
@@ -34,11 +34,11 @@ func Run(opts Options) error {
 		return err
 	}
 
-	existing, err := loadConfigValues(configPath(opts.Root))
+	existing, err := loader.LoadValuesFile(configPath(opts.Root), false)
 	if err != nil {
 		return err
 	}
-	existingSecrets, err := loadConfigValues(secretsPath(opts.Root))
+	existingSecrets, err := loader.LoadValuesFile(secretsPath(opts.Root), true)
 	if err != nil {
 		return err
 	}
@@ -58,40 +58,79 @@ func Run(opts Options) error {
 	reader := bufio.NewReader(input)
 
 	nonSecret := map[string]string{}
+	for key, value := range existing {
+		if !strings.Contains(key, "/") {
+			nonSecret[key] = value
+			continue
+		}
+		if _, ok := defs.byID[key]; !ok {
+			return fmt.Errorf("%s: unknown variable %q", configPath(opts.Root), key)
+		}
+		nonSecret[key] = value
+	}
 	secrets := map[string]string{}
 
 	for _, variable := range defs.variables {
-		current := currentValue(variable, existing, existingSecrets, answers)
+		existingValue, hasExisting := existing[variable.ID]
+		if hasExisting && isExpression(existingValue) {
+			if variable.Type == loader.VarTypeSecret {
+				return fmt.Errorf("%s: variable %q is secret and must not be stored in bundle-config.yaml", configPath(opts.Root), variable.ID)
+			}
+			continue
+		}
+
+		current, source := currentValue(variable, existing, existingSecrets, answers)
 		value := current
+		entered := false
 		if !opts.Defaults {
-			value, err = prompt(reader, output, variable, current)
+			value, entered, err = prompt(reader, output, variable, current)
+			if err != nil {
+				return err
+			}
+			if entered && value != "" {
+				source = "interactive"
+			}
+		}
+
+		if value != "" {
+			value, err = loader.NormalizeVariableValue(variable, value, variable.SourcePath)
 			if err != nil {
 				return err
 			}
 		}
-
 		if value == "" {
 			if variable.Required {
-				return fmt.Errorf("%s: variable %q is required but has no value", defs.path, variable.Name)
+				return fmt.Errorf("%s: variable %q is required but has no value", variable.SourcePath, variable.ID)
+			}
+			if hasExisting && variable.Type != loader.VarTypeSecret {
+				delete(nonSecret, variable.ID)
 			}
 			continue
 		}
-		if err := validateValue(defs.path, variable, defs.regexes[variable.Name], value); err != nil {
-			return err
+
+		if variable.Type == loader.VarTypeSecret {
+			secrets[variable.ID] = value
+			continue
 		}
 
-		if variable.Type == typeSecret {
-			secrets[variable.Name] = value
+		if hasExisting || source == "interactive" || source == "answers" || source == "env" {
+			nonSecret[variable.ID] = value
 		} else {
-			nonSecret[variable.Name] = value
+			delete(nonSecret, variable.ID)
 		}
 	}
 
-	if err := writeConfig(configPath(opts.Root), nonSecret, 0o644); err != nil {
+	configFile := configPath(opts.Root)
+	secretFile := secretsPath(opts.Root)
+	if _, err := loader.ResolveConfiguration(defs.variables, nonSecret, secrets, configFile, secretFile); err != nil {
+		return err
+	}
+
+	if err := writeConfig(configFile, nonSecret, 0o644); err != nil {
 		return err
 	}
 	if len(secrets) > 0 {
-		if err := writeConfig(secretsPath(opts.Root), secrets, 0o600); err != nil {
+		if err := writeConfig(secretFile, secrets, 0o600); err != nil {
 			return err
 		}
 	}
@@ -99,11 +138,11 @@ func Run(opts Options) error {
 }
 
 func LoadValues(root string) (map[string]string, error) {
-	nonSecret, err := loadConfigValues(configPath(root))
+	nonSecret, err := loader.LoadValuesFile(configPath(root), false)
 	if err != nil {
 		return nil, err
 	}
-	secrets, err := loadConfigValues(secretsPath(root))
+	secrets, err := loader.LoadValuesFile(secretsPath(root), true)
 	if err != nil {
 		return nil, err
 	}
@@ -118,13 +157,18 @@ func LoadValues(root string) (map[string]string, error) {
 	return merged, nil
 }
 
-func prompt(reader *bufio.Reader, output io.Writer, variable model.Variable, current string) (string, error) {
+func prompt(reader *bufio.Reader, output io.Writer, variable model.Variable, current string) (string, bool, error) {
 	label := variable.Prompt
 	if label == "" {
-		label = variable.Name
+		label = variable.ID
+	}
+	if len(variable.Choices) > 0 && variable.Type != loader.VarTypeSecret {
+		for _, choice := range variable.Choices {
+			fmt.Fprintf(output, "  %s - %s\n", choice.Name, choice.Value)
+		}
 	}
 
-	if variable.Type == typeSecret {
+	if variable.Type == loader.VarTypeSecret {
 		if current != "" {
 			fmt.Fprintf(output, "%s [set]: ", label)
 		} else {
@@ -138,12 +182,12 @@ func prompt(reader *bufio.Reader, output io.Writer, variable model.Variable, cur
 
 	line, err := readLine(reader)
 	if err != nil && err != io.EOF {
-		return "", err
+		return "", false, err
 	}
 	if line == "" {
-		return current, nil
+		return current, false, nil
 	}
-	return line, nil
+	return line, true, nil
 }
 
 func readLine(reader *bufio.Reader) (string, error) {
@@ -152,34 +196,6 @@ func readLine(reader *bufio.Reader) (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(line, "\r\n"), err
-}
-
-func validateValue(path string, variable model.Variable, re *regexp.Regexp, value string) error {
-	switch variable.Type {
-	case typeBool:
-		if _, err := strconv.ParseBool(value); err != nil {
-			return fmt.Errorf("%s: variable %q: invalid bool value %q", path, variable.Name, value)
-		}
-	case typeEnum:
-		listed := false
-		for _, allowed := range variable.Enum {
-			if allowed == value {
-				listed = true
-				break
-			}
-		}
-		if !listed {
-			return fmt.Errorf("%s: variable %q: value %q is not one of %s", path, variable.Name, value, strings.Join(variable.Enum, ", "))
-		}
-	}
-
-	if re != nil && !re.MatchString(value) {
-		if variable.Type == typeSecret {
-			return fmt.Errorf("%s: variable %q: value does not match the required validation", path, variable.Name)
-		}
-		return fmt.Errorf("%s: variable %q: value does not match validation %q", path, variable.Name, variable.Validation)
-	}
-	return nil
 }
 
 func writeConfig(path string, values map[string]string, mode os.FileMode) error {
@@ -194,6 +210,15 @@ func writeConfig(path string, values map[string]string, mode os.FileMode) error 
 }
 
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+		if info, statErr := os.Stat(path); statErr == nil && info.Mode().Perm() != mode {
+			if err := os.Chmod(path, mode); err != nil {
+				return fmt.Errorf("set permissions on %s: %w", path, err)
+			}
+		}
+		return nil
+	}
+
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)

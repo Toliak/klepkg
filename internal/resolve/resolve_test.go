@@ -35,7 +35,7 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []`}
+`}
 	for _, s := range extra {
 		sections = append(sections, s)
 	}
@@ -74,7 +74,6 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []
 bogus: true`)
 	if _, err := LoadPlan(root); err == nil {
 		t.Fatal("expected error for unknown section")
@@ -96,7 +95,7 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []`)
+`)
 	if _, err := LoadPlan(root); err == nil {
 		t.Fatal("expected error for unknown target field")
 	}
@@ -116,7 +115,7 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []`)
+`)
 	assertPlanError(t, root, "bundle.yaml", `default_target "arch" is not defined`)
 }
 
@@ -149,7 +148,7 @@ repositories:
           lib: ghost
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
@@ -178,7 +177,7 @@ repositories:
     type: git
     url: https://example.invalid/repo.git
     ref: main
-variables: []`)
+`)
 	assertPlanError(t, root, "bundle.yaml", `selected package "remote:app"`, `git repository "remote" has no lock entry`)
 }
 
@@ -243,7 +242,7 @@ repositories:
   local:
     type: local
     path: packages
-variables: []`)
+`)
 	assertPlanError(t, root, "bundle.yaml", "packages must not be empty")
 }
 
@@ -262,7 +261,7 @@ repositories:
       - name: lib
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
@@ -305,7 +304,7 @@ repositories:
       - name: lib
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
@@ -345,7 +344,7 @@ repositories:
       - name: app
     type: local
     path: ../outside
-variables: []`)
+`)
 	if _, err := LoadPlan(root); err == nil {
 		t.Fatal("expected error for escaping repository path")
 	}
@@ -377,7 +376,7 @@ repositories:
         rename_dependencies:
           libsomething: libsomething
       - name: otherapp
-variables: []`)
+`)
 	writeFile(t, root, "repo-a/libsomething/INFO.yaml", `schema: 1
 name: libsomething
 version: 1.0.0
@@ -450,57 +449,99 @@ repositories:
     path: repo-b
     packages:
       - name: app
-variables: []`)
+`)
 	assertPlanError(t, root, "bundle.yaml", `local package name "app" collides between "repo-a:app" and "repo-b:app"`)
 }
 
 func TestMissingRequiredConfig(t *testing.T) {
 	root := defaultBundle(t)
-	patchBundle(t, root, `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
-    base_image: docker.io/library/debian:latest
-repositories:
-  local:
-    packages:
-      - name: app
-    type: local
-    path: packages
-variables:
-  - name: TOKEN
-    type: secret
-    required: true`)
+	writeFile(t, root, "packages/app/ARG.yaml", `schema: 1
+args:
+  TOKEN:
+    type: string
+    required: true
+`)
 	_, err := LoadPlan(root)
 	if err == nil || !strings.Contains(err.Error(), "TOKEN") {
 		t.Fatalf("expected missing required variable error, got %v", err)
 	}
 }
 
-func TestSecretVariableNotExpanded(t *testing.T) {
+func TestSecretBuildArgIsRejected(t *testing.T) {
+	root := defaultBundle(t)
+	writeFile(t, root, "packages/app/ARG.yaml", `schema: 1
+args:
+  TOKEN:
+    type: secret
+    required: true
+`)
+	writeFile(t, root, ".bundle/config.secrets", `schema: 1
+values:
+  app/TOKEN: topsecret
+`)
+	assertPlanError(t, root, `variable "app/TOKEN"`, "secret ARG values cannot be passed")
+}
+
+func TestPackageArgumentOverride(t *testing.T) {
+	root := defaultBundle(t)
+	writeFile(t, root, "packages/app/ARG.yaml", `schema: 1
+args:
+  VERSION:
+    type: string
+    default: v1
+    choices:
+      - name: v1
+        value: "1.0"
+      - name: v2
+        value: "2.0"
+  URL:
+    type: string
+    default: "https://example/${VERSION}/artifact"
+`)
+	writeFile(t, root, "bundle-config.yaml", `schema: 1
+values:
+  app/VERSION: v2
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := plan.Nodes[model.NodeID("local", "app", "debian")]
+	if node == nil {
+		t.Fatal("missing app node")
+	}
+	if node.Args["VERSION"] != "2.0" || node.Args["URL"] != "https://example/2.0/artifact" {
+		t.Fatalf("resolved args = %#v", node.Args)
+	}
+}
+
+func TestTargetExpansionUsesBundleConfigValue(t *testing.T) {
 	root := defaultBundle(t)
 	patchBundle(t, root, `schema: 1
 default_target: debian
 targets:
   debian:
     platform: linux/amd64
-    base_image: docker.io/library/${SECRET}
+    base_image: "${BASE}"
 repositories:
   local:
     packages:
       - name: app
     type: local
     path: packages
-variables:
-  - name: SECRET
-    type: secret
-    required: true`)
-	writeFile(t, root, ".bundle/config.secrets", `schema: 1
-values:
-  SECRET: topsecret
 `)
-	assertPlanError(t, root, "bundle.yaml", `target "debian" base_image`, `undefined variable "SECRET"`)
+	writeFile(t, root, "bundle-config.yaml", `schema: 1
+values:
+  BASE: docker.io/library/debian@sha256:abc
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := plan.Nodes[model.NodeID("local", "app", "debian")]
+	if node.BaseImage != "docker.io/library/debian@sha256:abc" {
+		t.Fatalf("base image = %q", node.BaseImage)
+	}
 }
 
 func TestPackageCompatibilityFamiliesAndPlatforms(t *testing.T) {
@@ -522,7 +563,7 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
@@ -564,7 +605,7 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
@@ -597,7 +638,7 @@ repositories:
       - name: lib
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
@@ -659,7 +700,7 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/base-image/INFO.yaml", `schema: 1
 name: base-image
 version: "1"
@@ -732,7 +773,7 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/base/INFO.yaml", `schema: 1
 name: base
 version: "1"
@@ -852,7 +893,7 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/base/INFO.yaml", `schema: 1
 name: base
 version: "1"
@@ -880,7 +921,7 @@ repositories:
       - name: app
     type: local
     path: packages
-variables: []`)
+`)
 	writeFile(t, root, "packages/base/INFO.yaml", `schema: 1
 name: base
 version: "1"

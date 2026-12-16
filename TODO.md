@@ -31,7 +31,7 @@ Settled decisions:
 
 ## Schemas
 
-- [x] Define versioned schemas for `bundle.yaml` (with `targets`, `repositories`, and `variables` sections), `repositories.lock`, `INFO.yaml`, and `ARG.yaml`.
+- [x] Define versioned schemas for `bundle.yaml` (with `targets` and `repositories` sections), `bundle-config.yaml`, `repositories.lock`, `INFO.yaml`, and `ARG.yaml`.
 - [x] Reject malformed YAML, duplicate keys, unknown fields, and unsupported schema versions.
 - [x] Produce errors that identify the file and, where possible, YAML location and package/target.
 - [x] Add golden fixtures for valid and invalid inputs.
@@ -71,18 +71,18 @@ Settled decisions:
 
 ## Configure
 
-The `variables` section of `bundle.yaml` — the variable definitions — is owned by the bundle; see `../DETAILS.md` section 12.
+Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<ARG>`); `bundle-config.yaml` stores committed non-secret values, wiring, and `${...}` references; see `../DETAILS.md` section 12.
 
-- [x] Define the variable-definition schema: `name`, `prompt`/`description`, `type` (`string`, `secret`, `bool`, `path`, `enum`), `default`, `required`, `validation`, and optional `scope`.
+- [x] Extend package `ARG.yaml` definitions with `prompt`, `type` (`string`, `secret`, `bool`, `path`, `enum`), `default`, `required`, `validate`, `enum`, named `choices`, and `allow_custom`.
 - [x] Implement `klepkg configure` as an ordered, kickstart-like prompt sequence with defaults from existing answers.
 - [x] Support `--defaults`, `--answers FILE`, and environment-supplied non-interactive/CI input.
 - [x] Validate types, required values, enums, regexes, and paths; errors identify the variable and file.
 - [x] Never echo or log secret values; mask them in any output.
-- [x] Write resolved non-secret values atomically to an ignored bundle-local config file.
+- [x] Write resolved non-secret overrides atomically to committed root `bundle-config.yaml`; preserve bundle-local/derived and `${...}` wiring entries (rewrites drop comments/formatting, documented in README).
 - [x] Write secrets separately with restrictive permissions; never place them in generated Makefiles, manifests, ARG values, logs, or committed files.
 - [x] Make re-runs idempotent; have `check` verify that every required variable has a valid resolved value.
 - [x] Keep `configure` local: no network, no Podman, no builds.
-- [x] Do not decide how values reach packages yet; that is intentionally deferred (`../DETAILS.md` §16, item 5).
+- [x] Resolve package-scoped values and pass non-secret values as build ARGs; reject secret-typed build ARGs until a secret-mount mechanism exists (`../DETAILS.md` §16, item 5).
 
 ## Makefile generation
 

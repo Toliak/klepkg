@@ -412,6 +412,7 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString("\n")
 	b.WriteString("KLEPKG_HELPER := $(dir $(lastword $(MAKEFILE_LIST)))klepkg-build.sh\n")
 	b.WriteString("DEFAULT_TARGET := " + escapeMake(plan.DefaultTarget) + "\n")
+	b.WriteString("CONFIG_PREREQ := $(wildcard " + "bundle-config.yaml" + ")\n")
 	b.WriteString("TARGET ?= $(DEFAULT_TARGET)\n")
 	b.WriteString("PACKAGE ?=\n")
 	allStamps := make([]string, 0, len(nodes))
@@ -473,7 +474,7 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 		b.WriteString(" ")
 		b.WriteString(escapeMake(prereq))
 	}
-	b.WriteString("\n")
+	b.WriteString(" $(CONFIG_PREREQ)\n")
 	b.WriteString("\t@sh '$(KLEPKG_HELPER)' build")
 	writeRecipeArg(b, "--work", nd.Work)
 	writeRecipeArg(b, "--out", nd.Pub)

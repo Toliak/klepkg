@@ -3,6 +3,7 @@ package loader
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/toliak/klepkg/internal/model"
@@ -11,6 +12,31 @@ import (
 func writeBundle(t *testing.T, root, body string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(root, BundleFileName), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const minimalBundle = `schema: 1
+default_target: debian
+targets:
+  debian:
+    platform: linux/amd64
+    base_image: docker.io/library/debian:latest
+repositories:
+  local:
+    packages:
+      - name: app
+    type: local
+    path: packages
+`
+
+func writeArg(t *testing.T, root, content string) {
+	t.Helper()
+	dir := filepath.Join(root, "packages", "app")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ARG.yaml"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -46,9 +72,29 @@ args:
 	}
 }
 
+func TestLoadArgFileRejectsBadDefinitions(t *testing.T) {
+	cases := []string{
+		"schema: 1\nargs:\n  A:\n    type: number\n",
+		"schema: 1\nargs:\n  A:\n    type: enum\n",
+		"schema: 1\nargs:\n  A:\n    type: string\n    validate: '['\n",
+		"schema: 1\nargs:\n  A:\n    type: string\n    choices:\n      - name: x\n        value: a\n      - name: x\n        value: b\n",
+		"schema: 1\nargs:\n  A:\n    type: string\n    allow_custom: false\n",
+		"schema: 1\nargs:\n  A:\n    type: secret\n    default: visible\n",
+	}
+	for _, body := range cases {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "ARG.yaml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadArgFile(dir); err == nil {
+			t.Errorf("expected error for ARG.yaml:\n%s", body)
+		}
+	}
+}
+
 func TestLoadDeclarativeRejectsUnsupportedSchema(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 2\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables: []\n")
+	writeBundle(t, root, strings.Replace(minimalBundle, "schema: 1", "schema: 2", 1))
 	if _, err := LoadDeclarative(root); err == nil {
 		t.Fatal("expected unsupported schema error")
 	}
@@ -56,23 +102,31 @@ func TestLoadDeclarativeRejectsUnsupportedSchema(t *testing.T) {
 
 func TestLoadDeclarativeRejectsEscapingRepositoryName(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  ../evil:\n    type: local\n    path: packages\nvariables: []\n")
+	writeBundle(t, root, strings.Replace(minimalBundle, "local:", "../evil:", 1))
 	if _, err := LoadDeclarative(root); err == nil {
 		t.Fatal("expected escaping repository name error")
 	}
 }
 
+func TestLoadDeclarativeRejectsVariablesSection(t *testing.T) {
+	root := t.TempDir()
+	writeBundle(t, root, minimalBundle+"variables: []\n")
+	if _, err := LoadDeclarative(root); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("expected unknown variables field error, got %v", err)
+	}
+}
+
 func TestLoadDeclarativeAcceptsNoLockOrConfig(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables: []\n")
+	writeBundle(t, root, minimalBundle)
 	if _, err := LoadDeclarative(root); err != nil {
 		t.Fatalf("expected no error without lock or config: %v", err)
 	}
 }
 
-func TestLoadRequiresLockAndConfig(t *testing.T) {
+func TestLoadRequiresLock(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables: []\n")
+	writeBundle(t, root, minimalBundle)
 	if _, err := Load(root); err == nil {
 		t.Fatal("expected error without lock file")
 	}
@@ -80,49 +134,57 @@ func TestLoadRequiresLockAndConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Load(root); err != nil {
-		t.Fatalf("expected success once lock exists with no required variables: %v", err)
+		t.Fatalf("expected success with lock and no config file: %v", err)
 	}
 }
 
-func TestLoadRequiresConfigForRequiredVariable(t *testing.T) {
-	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables:\n  - name: TOKEN\n    type: secret\n    required: true\n")
-	if err := os.WriteFile(filepath.Join(root, "repositories.lock"), []byte("schema: 1\nrepositories: {}\n"), 0o644); err != nil {
-		t.Fatal(err)
+func TestVariableChoiceAndReferenceResolution(t *testing.T) {
+	defs := []model.Variable{
+		{ID: "app/VERSION", Package: "app", Name: "VERSION", Type: VarTypeString,
+			Choices: []model.Choice{{Name: "v1", Value: "1.2.3"}}, AllowCustom: true, SourcePath: "arg"},
+		{ID: "app/URL", Package: "app", Name: "URL", Type: VarTypeString, Default: "https://example/${VERSION}/a", SourcePath: "arg"},
 	}
-	if _, err := Load(root); err == nil {
-		t.Fatal("expected error without config values for required variable")
-	}
-}
-
-func TestLoadRejectsDuplicateVariable(t *testing.T) {
-	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables:\n  - name: A\n    type: string\n  - name: A\n    type: string\n\n")
-	if _, err := LoadDeclarative(root); err == nil {
-		t.Fatal("expected duplicate variable error")
-	}
-}
-
-func TestLoadDeclarativeKeepsConfigOut(t *testing.T) {
-	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables: []\n")
-	if _, err := LoadDeclarative(root); err != nil {
-		t.Fatalf("declarative load must not read .bundle state: %v", err)
-	}
-}
-
-func TestSecretVariableNotExpandedInLoad(t *testing.T) {
-	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/${SECRET}\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables:\n  - name: SECRET\n    type: secret\n    required: true\n")
-	b, err := LoadDeclarative(root)
+	rc, err := ResolveConfiguration(defs, map[string]string{
+		"app/VERSION": "v1",
+		"RELEASE":     "stable",
+	}, map[string]string{}, "config", "secrets")
 	if err != nil {
-		t.Fatalf("declarative load: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "packages"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.RepositoryPath("local"); err != nil {
-		t.Fatalf("repository path: %v", err)
+	if rc.Values["app/VERSION"] != "1.2.3" {
+		t.Fatalf("choice did not resolve: %q", rc.Values["app/VERSION"])
+	}
+	if rc.Values["app/URL"] != "https://example/1.2.3/a" {
+		t.Fatalf("local reference did not resolve: %q", rc.Values["app/URL"])
+	}
+}
+
+func TestVariableBundleReferenceAndCycle(t *testing.T) {
+	defs := []model.Variable{
+		{ID: "app/A", Package: "app", Name: "A", Type: VarTypeString, SourcePath: "arg"},
+		{ID: "app/B", Package: "app", Name: "B", Type: VarTypeString, SourcePath: "arg"},
+	}
+	if _, err := ResolveConfiguration(defs, map[string]string{
+		"app/A": "${app/B}",
+		"app/B": "${app/A}",
+	}, map[string]string{}, "config", "secrets"); err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("expected cycle error, got %v", err)
+	}
+}
+
+func TestSecretReferenceIsRejected(t *testing.T) {
+	defs := []model.Variable{
+		{ID: "app/TOKEN", Package: "app", Name: "TOKEN", Type: VarTypeSecret, SourcePath: "arg"},
+		{ID: "app/URL", Package: "app", Name: "URL", Type: VarTypeString, SourcePath: "arg"},
+	}
+	_, err := ResolveConfiguration(defs, map[string]string{
+		"app/URL": "https://${app/TOKEN}",
+	}, map[string]string{"app/TOKEN": "topsecretvalue"}, "config", "secrets")
+	if err == nil || !strings.Contains(err.Error(), "secret") {
+		t.Fatalf("expected secret reference error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "topsecretvalue") {
+		t.Fatalf("secret value leaked in error: %v", err)
 	}
 }
 

@@ -147,6 +147,8 @@ func TestRenderDeterministic(t *testing.T) {
 		"build/debian/app/.stamp",
 		"--context 'deps_base'",
 		"--artifact 'lib' 'archive' '/out/lib' 'lib.tar.zst'",
+		"CONFIG_PREREQ := $(wildcard bundle-config.yaml)",
+		" $(CONFIG_PREREQ)",
 		"build/debian/base/.stamp",
 	} {
 		if !bytes.Contains(first, []byte(want)) {

@@ -1,0 +1,4 @@
+schema: 1
+values:
+  RELEASE: fixture-label
+  app/LABEL: "${RELEASE}"

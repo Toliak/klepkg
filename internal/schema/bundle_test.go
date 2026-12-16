@@ -22,7 +22,6 @@ repositories:
     path: packages
     packages:
       - name: app
-variables: []
 `
 }
 
@@ -46,7 +45,7 @@ func TestValidateBundleRejectsInvalidSchema(t *testing.T) {
 		{
 			name: "unknown root field",
 			body: validBundle() + "bogus: true\n",
-			want: []string{`bundle.yaml:14:1`, `bogus: unknown field "bogus"`},
+			want: []string{`bundle.yaml:13:1`, `bogus: unknown field "bogus"`},
 		},
 		{
 			name: "missing default target",
@@ -116,26 +115,6 @@ repositories:
       - name: app
 `,
 			want: []string{`bundle.yaml:11:11`, `repositories.remote.path`},
-		},
-		{
-			name: "enum variable without enum",
-			body: `schema: 1
-default_target: debian
-targets:
-  debian:
-    platform: linux/amd64
-    base_image: img
-repositories:
-  local:
-    type: local
-    path: packages
-    packages:
-      - name: app
-variables:
-  - name: MODE
-    type: enum
-`,
-			want: []string{`bundle.yaml:14:5`, `variables[0]`, `missing required property "enum"`},
 		},
 		{
 			name: "target with base_image and base",
@@ -233,7 +212,6 @@ func TestBundleSchemaCoversModelFields(t *testing.T) {
 		{reflect.TypeOf(model.BaseRef{}), doc.Defs["baseSource"].Properties},
 		{reflect.TypeOf(model.Repository{}), doc.Defs["repository"].Properties},
 		{reflect.TypeOf(model.BundlePackage{}), doc.Defs["packageSelection"].Properties},
-		{reflect.TypeOf(model.Variable{}), doc.Defs["variable"].Properties},
 	}
 	for _, tc := range cases {
 		fields := map[string]bool{}

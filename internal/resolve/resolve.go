@@ -21,6 +21,7 @@ type resolver struct {
 	infos       map[packageRef]*model.PackageInfo
 	args        map[packageRef]*model.ArgFile
 	dirs        map[packageRef]string
+	config      *loader.ResolvedConfiguration
 }
 
 // LoadPlan loads a bundle from root and returns a fully resolved build plan.
@@ -43,6 +44,9 @@ func (r *resolver) build() (*model.Plan, error) {
 		return nil, err
 	}
 	if err := r.loadPackages(); err != nil {
+		return nil, err
+	}
+	if err := r.loadConfiguration(); err != nil {
 		return nil, err
 	}
 	targets, targetOrder, err := r.validateTargets()
@@ -132,6 +136,39 @@ func (r *resolver) loadPackages() error {
 	return nil
 }
 
+func (r *resolver) loadConfiguration() error {
+	packages := make([]loader.PackageArgs, 0, len(r.packageRefs))
+	for _, ref := range r.packageRefs {
+		args := map[string]model.ArgSpec{}
+		if af := r.args[ref]; af != nil {
+			args = af.Args
+		}
+		packages = append(packages, loader.PackageArgs{
+			LocalName:  r.localNames[ref],
+			Canonical:  ref.String(),
+			SourcePath: filepath.Join(r.dirs[ref], "ARG.yaml"),
+			Args:       args,
+		})
+	}
+	definitions, err := loader.BuildVariables(packages)
+	if err != nil {
+		return err
+	}
+	for _, def := range definitions {
+		if def.Type == loader.VarTypeSecret {
+			return fmt.Errorf("%s: variable %q: secret ARG values cannot be passed to package builds", def.SourcePath, def.ID)
+		}
+	}
+	configPath := filepath.Join(r.bundle.Root, loader.BundleConfigFileName)
+	secretsPath := filepath.Join(r.bundle.Root, loader.BundleStateDir, loader.ConfigSecretsFileName)
+	rc, err := loader.ResolveConfiguration(definitions, r.bundle.ConfigValues, r.bundle.SecretValues, configPath, secretsPath)
+	if err != nil {
+		return err
+	}
+	r.config = rc
+	return nil
+}
+
 func (r *resolver) validateTargets() (map[string]model.Target, []string, error) {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
 	targets := make(map[string]model.Target, len(r.bundle.Config.Targets))
@@ -151,7 +188,7 @@ func (r *resolver) validateTargets() (map[string]model.Target, []string, error) 
 			}
 			t.BaseImage = ""
 		} else {
-			baseImage, err := loader.Expand(t.BaseImage, r.bundle.ExpansionValues())
+			baseImage, err := r.config.Expand(t.BaseImage)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: target %q base_image: %w", bundlePath, name, err)
 			}
@@ -281,8 +318,9 @@ func (r *resolver) buildNodes(targets map[string]model.Target, targetOrder []str
 			}
 			args := map[string]string{}
 			if af := r.args[ref]; af != nil {
-				for name, spec := range af.Args {
-					args[name] = spec.Default
+				idPrefix := r.localNames[ref] + "/"
+				for name := range af.Args {
+					args[name] = r.config.Values[idPrefix+name]
 				}
 			}
 			node := &model.Node{

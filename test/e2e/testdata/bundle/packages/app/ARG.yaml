@@ -1,0 +1,21 @@
+schema: 1
+args:
+  LABEL:
+    type: string
+    default: stable
+    choices:
+      - name: stable
+        value: fixture-label
+      - name: next
+        value: next-label
+    allow_custom: true
+  FORMATTED:
+    type: string
+    default: "${LABEL}-formatted"
+  CUSTOM_CHOICE:
+    type: string
+    default: stable
+    choices:
+      - name: stable
+        value: fixture-label
+    allow_custom: true

@@ -105,7 +105,7 @@ func TestRunDoesNotWriteLockOnFailure(t *testing.T) {
 	root := t.TempDir()
 	existing := "schema: 1\nrepositories:\n  old:\n    source: example\n    ref: v1\n    commit: abcdef0\n"
 	writeTestFile(t, filepath.Join(root, "repositories.lock"), existing)
-	writeTestFile(t, filepath.Join(root, "bundle.yaml"), "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  bad:\n    type: git\n    url: /nonexistent/repository\n    ref: HEAD\nvariables: []\n")
+	writeTestFile(t, filepath.Join(root, "bundle.yaml"), "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  bad:\n    type: git\n    url: /nonexistent/repository\n    ref: HEAD\n\n")
 
 	if err := Run(root, false, io.Discard); err == nil {
 		t.Fatal("expected git materialization failure")
@@ -127,7 +127,7 @@ func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
 
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
-		"schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  demo:\n    type: git\n    url: \""+src+"\"\n    ref: v1\nvariables: []\n")
+		"schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  demo:\n    type: git\n    url: \""+src+"\"\n    ref: v1\n\n")
 
 	if err := Run(root, false, io.Discard); err != nil {
 		t.Fatalf("initial run: %v", err)
@@ -184,7 +184,7 @@ func TestRunMaterializesSHA256Repository(t *testing.T) {
 			}
 			root := t.TempDir()
 			writeTestFile(t, filepath.Join(root, "bundle.yaml"),
-				"schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  demo:\n    type: git\n    url: \""+repoURL+"\"\n    ref: v1\nvariables: []\n")
+				"schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  demo:\n    type: git\n    url: \""+repoURL+"\"\n    ref: v1\n\n")
 
 			if err := Run(root, false, io.Discard); err != nil {
 				t.Fatalf("initial run: %v", err)
@@ -250,7 +250,7 @@ func TestRunWithoutGitInPath(t *testing.T) {
 
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
-		"schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  demo:\n    type: git\n    url: \"file://"+src+"\"\n    ref: HEAD\nvariables: []\n")
+		"schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  demo:\n    type: git\n    url: \"file://"+src+"\"\n    ref: HEAD\n\n")
 
 	if err := Run(root, false, io.Discard); err != nil {
 		t.Fatalf("run without git on PATH: %v", err)

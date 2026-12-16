@@ -15,9 +15,9 @@ import (
 
 const (
 	BundleFileName        = "bundle.yaml"
+	BundleConfigFileName  = "bundle-config.yaml"
 	LockFileName          = "repositories.lock"
 	BundleStateDir        = ".bundle"
-	ConfigValuesFileName  = "config.yaml"
 	ConfigSecretsFileName = "config.secrets"
 	ExternalReposDir      = ".packages"
 )
@@ -31,16 +31,15 @@ type Bundle struct {
 	Config model.Bundle
 	Lock   model.LockFile
 
-	// Values holds resolved non-secret and secret configuration values keyed by
-	// variable name. Secret values are never included in error messages.
-	Values    map[string]string
-	Variables map[string]model.Variable
+	// ConfigValues and SecretValues hold raw values from bundle-config.yaml and
+	// the ignored secrets file. Secret values are never included in diagnostics.
+	ConfigValues map[string]string
+	SecretValues map[string]string
 }
 
 // LoadDeclarative strictly decodes and validates the human-authored
 // bundle.yaml. It does not read repositories.lock or .bundle state, so it is
-// usable before the lock exists (init) and before configuration is collected
-// (configure).
+// usable before the lock exists (init).
 func LoadDeclarative(root string) (*Bundle, error) {
 	root = filepath.Clean(root)
 	b := &Bundle{Root: root}
@@ -55,12 +54,6 @@ func LoadDeclarative(root string) (*Bundle, error) {
 	}
 	if err := validatePackageSelections(b.Config.Repositories, bundlePath); err != nil {
 		return nil, err
-	}
-	if _, err := schema.CompileVariables(b.Config.Variables, bundlePath); err != nil {
-		return nil, err
-	}
-	if err := schema.ValidateVariableNames(b.Config.Variables); err != nil {
-		return nil, fmt.Errorf("%s: %w", bundlePath, err)
 	}
 	return b, nil
 }
@@ -147,82 +140,44 @@ func Load(root string) (*Bundle, error) {
 		return nil, err
 	}
 
-	bundlePath := filepath.Join(root, BundleFileName)
-	values, err := loadConfigValues(root)
+	b.ConfigValues, err = LoadValuesFile(filepath.Join(root, BundleConfigFileName), false)
 	if err != nil {
 		return nil, err
 	}
-	vars, err := resolveVariables(bundlePath, b.Config.Variables, values)
+	b.SecretValues, err = LoadValuesFile(filepath.Join(root, BundleStateDir, ConfigSecretsFileName), true)
 	if err != nil {
 		return nil, err
 	}
-	b.Values = values
-	b.Variables = vars
 	return b, nil
 }
 
-func loadConfigValues(root string) (map[string]string, error) {
-	values := map[string]string{}
-	for _, item := range []struct {
-		name   string
-		secret bool
-	}{
-		{ConfigValuesFileName, false},
-		{ConfigSecretsFileName, true},
-	} {
-		path := filepath.Join(root, BundleStateDir, item.name)
-		data, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", path, err)
-		}
-		var cf model.ConfigFile
-		if err := schema.Decode(path, data, &cf); err != nil {
-			if item.secret {
-				return nil, fmt.Errorf("parse %s: invalid secrets file", path)
-			}
-			return nil, err
-		}
-		if err := schema.RequireVersion(path, cf.Schema, "config"); err != nil {
-			return nil, err
-		}
-		for name, value := range cf.Values {
-			values[name] = value
-		}
+// LoadValuesFile reads a schema-versioned values file. A missing file yields an
+// empty map. When secret is true, parse errors never include file contents.
+func LoadValuesFile(path string, secret bool) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]string{}, nil
 	}
-	return values, nil
-}
-
-func resolveVariables(bundlePath string, variables []model.Variable, values map[string]string) (map[string]model.Variable, error) {
-	vars := make(map[string]model.Variable, len(variables))
-	for _, v := range variables {
-		vars[v.Name] = v
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	for _, v := range variables {
-		if _, ok := values[v.Name]; !ok && v.Default != "" {
-			values[v.Name] = v.Default
-		}
-		if v.Required && values[v.Name] == "" {
-			return nil, fmt.Errorf("%s: required variable %q has no value", bundlePath, v.Name)
-		}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return map[string]string{}, nil
 	}
-	return vars, nil
-}
-
-// ExpansionValues returns the configured values eligible for ${VAR} expansion
-// in bundle files. Secret-typed variables are excluded so their values cannot
-// flow into generated build files.
-func (b *Bundle) ExpansionValues() map[string]string {
-	values := make(map[string]string, len(b.Values))
-	for name, value := range b.Values {
-		if b.Variables[name].Type == "secret" {
-			continue
+	var cf model.ConfigFile
+	if err := schema.Decode(path, data, &cf); err != nil {
+		if secret {
+			return nil, fmt.Errorf("parse %s: invalid secrets file", path)
 		}
-		values[name] = value
+		return nil, err
 	}
-	return values
+	if err := schema.RequireVersion(path, cf.Schema, "config"); err != nil {
+		return nil, err
+	}
+	if cf.Values == nil {
+		return map[string]string{}, nil
+	}
+	return cf.Values, nil
 }
 
 // RepositoryPath returns the on-disk directory that holds a repository's

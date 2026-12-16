@@ -34,4 +34,3 @@ repositories:
         local_name: extra-middle
       - name: aliasapp
         local_name: aliased-app
-variables: []

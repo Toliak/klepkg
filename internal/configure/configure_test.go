@@ -10,7 +10,19 @@ import (
 	"testing"
 )
 
-const defaultBundleSkeleton = "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    type: local\n    path: packages\n%s\n"
+const defaultBundleSkeleton = `schema: 1
+default_target: debian
+targets:
+  debian:
+    platform: linux/amd64
+    base_image: docker.io/library/debian:latest
+repositories:
+  local:
+    type: local
+    path: packages
+    packages:
+      - name: app
+`
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
@@ -22,29 +34,53 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-func writeBundle(t *testing.T, root, variablesBody string) {
+func writeBundle(t *testing.T, root, argsBody string) {
 	t.Helper()
-	writeFile(t, filepath.Join(root, "bundle.yaml"), fmt.Sprintf(defaultBundleSkeleton, variablesBody))
+	writeFile(t, filepath.Join(root, "bundle.yaml"), defaultBundleSkeleton)
+	writeFile(t, filepath.Join(root, "repositories.lock"), "schema: 1\nrepositories: {}\n")
+	if argsBody == "" {
+		argsBody = "schema: 1\nargs: {}\n"
+	}
+	if !strings.HasPrefix(argsBody, "schema:") {
+		argsBody = "schema: 1\n" + argsBody
+	}
+	writeFile(t, filepath.Join(root, "packages", "app", "ARG.yaml"), argsBody)
 }
 
 func TestRunRejectsBadDefinitions(t *testing.T) {
-	cases := []struct {
+	bundleCases := []struct {
 		name string
 		body string
 	}{
-		{"unknown field", "variables: []\nextra: true\n"},
-		{"unsupported schema", "variables: []\nschema: 2\n"},
-		{"empty name", "variables:\n  - name: ''\n    type: string\n"},
-		{"duplicate name", "variables:\n  - name: A\n    type: string\n  - name: A\n    type: string\n"},
-		{"unsupported type", "variables:\n  - name: A\n    type: number\n"},
-		{"empty enum", "variables:\n  - name: A\n    type: enum\n    enum: []\n"},
-		{"invalid regex", "variables:\n  - name: A\n    type: string\n    validation: '['\n"},
+		{"unknown field", defaultBundleSkeleton + "extra: true\n"},
+		{"unsupported schema", strings.Replace(defaultBundleSkeleton, "schema: 1", "schema: 2", 1)},
 	}
-
-	for _, tc := range cases {
+	for _, tc := range bundleCases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeBundle(t, root, tc.body)
+			writeBundle(t, root, "")
+			writeFile(t, filepath.Join(root, "bundle.yaml"), tc.body)
+			if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+
+	argCases := []struct {
+		name string
+		body string
+	}{
+		{"invalid name", "args:\n  'bad name':\n    type: string\n"},
+		{"duplicate name", "args:\n  A:\n    type: string\n  A:\n    type: string\n"},
+		{"unsupported type", "args:\n  A:\n    type: number\n"},
+		{"empty enum", "args:\n  A:\n    type: enum\n    enum: []\n"},
+		{"invalid regex", "args:\n  A:\n    type: string\n    validate: '['\n"},
+		{"duplicate choice", "args:\n  A:\n    type: string\n    choices:\n      - name: x\n        value: a\n      - name: x\n        value: b\n"},
+	}
+	for _, tc := range argCases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeBundle(t, root, "schema: 1\n"+tc.body)
 			if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err == nil {
 				t.Fatal("expected error")
 			}
@@ -54,7 +90,7 @@ func TestRunRejectsBadDefinitions(t *testing.T) {
 
 func TestRunRequiredMissing(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "variables:\n  - name: TOKEN\n    type: string\n    required: true\n")
+	writeBundle(t, root, "args:\n  TOKEN:\n    type: string\n    required: true\n")
 
 	err := Run(Options{Root: root, Defaults: true, Output: io.Discard})
 	if err == nil {
@@ -63,38 +99,43 @@ func TestRunRequiredMissing(t *testing.T) {
 	if !strings.Contains(err.Error(), "TOKEN") {
 		t.Fatalf("error should name the variable: %v", err)
 	}
-	if !strings.Contains(err.Error(), "bundle.yaml") {
+	if !strings.Contains(err.Error(), "ARG.yaml") {
 		t.Fatalf("error should name the file: %v", err)
 	}
 }
 
 func TestRunInvalidValues(t *testing.T) {
 	cases := []struct {
-		name      string
-		bundleVar string
-		answer    string
+		name   string
+		argDef string
+		answer string
 	}{
 		{
-			name:      "enum",
-			bundleVar: "variables:\n  - name: MODE\n    type: enum\n    enum: [a, b]\n",
-			answer:    "MODE: c\n",
+			name:   "choice",
+			argDef: "args:\n  MODE:\n    type: string\n    choices:\n      - name: a\n        value: one\n    allow_custom: false\n",
+			answer: "app/MODE: c\n",
 		},
 		{
-			name:      "regex",
-			bundleVar: "variables:\n  - name: PORT\n    type: string\n    validation: '^[0-9]+$'\n",
-			answer:    "PORT: abc\n",
+			name:   "enum",
+			argDef: "args:\n  MODE:\n    type: enum\n    enum: [a, b]\n",
+			answer: "app/MODE: c\n",
 		},
 		{
-			name:      "bool",
-			bundleVar: "variables:\n  - name: FLAG\n    type: bool\n",
-			answer:    "FLAG: maybe\n",
+			name:   "regex",
+			argDef: "args:\n  PORT:\n    type: string\n    validate: '^[0-9]+$'\n",
+			answer: "app/PORT: abc\n",
+		},
+		{
+			name:   "bool",
+			argDef: "args:\n  FLAG:\n    type: bool\n",
+			answer: "app/FLAG: maybe\n",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeBundle(t, root, tc.bundleVar)
+			writeBundle(t, root, tc.argDef)
 			answers := filepath.Join(root, "answers.yaml")
 			writeFile(t, answers, tc.answer)
 
@@ -102,33 +143,65 @@ func TestRunInvalidValues(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected error")
 			}
-			if !strings.Contains(err.Error(), "bundle.yaml") {
-				t.Fatalf("error should name the file: %v", err)
+			if !strings.Contains(err.Error(), "ARG.yaml") {
+				t.Fatalf("error should name the definition file: %v", err)
 			}
 		})
 	}
 }
 
+func TestRunChoiceResolvesToValueAndAllowsCustom(t *testing.T) {
+	root := t.TempDir()
+	writeBundle(t, root, `args:
+  VERSION:
+    type: string
+    choices:
+      - name: v1
+        value: "1.0"
+  CUSTOM:
+    type: string
+    choices:
+      - name: v1
+        value: "1.0"
+`)
+	answers := filepath.Join(root, "answers.yaml")
+	writeFile(t, answers, "app/VERSION: v1\napp/CUSTOM: raw-value\n")
+
+	if err := Run(Options{Root: root, Defaults: true, Answers: answers}); err != nil {
+		t.Fatal(err)
+	}
+	values, err := LoadValues(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["app/VERSION"] != "1.0" {
+		t.Fatalf("choice did not resolve to value: %#v", values)
+	}
+	if values["app/CUSTOM"] != "raw-value" {
+		t.Fatalf("custom value was not accepted: %#v", values)
+	}
+}
+
 func TestRunRejectsUnknownAnswer(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "variables:\n  - name: A\n    type: string\n")
+	writeBundle(t, root, "args:\n  A:\n    type: string\n")
 	answers := filepath.Join(root, "answers.yaml")
-	writeFile(t, answers, "B: value\n")
+	writeFile(t, answers, "app/B: value\n")
 
 	err := Run(Options{Root: root, Defaults: true, Answers: answers})
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	if !strings.Contains(err.Error(), "B") || !strings.Contains(err.Error(), "answers.yaml") {
+	if !strings.Contains(err.Error(), "app/B") || !strings.Contains(err.Error(), "answers.yaml") {
 		t.Fatalf("error should name the unknown variable and file: %v", err)
 	}
 }
 
 func TestRunKeepsSecretsSeparate(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "variables:\n  - name: USER\n    type: string\n  - name: TOKEN\n    type: secret\n")
-	t.Setenv("KLEPKG_USER", "alice")
-	t.Setenv("KLEPKG_TOKEN", "s3cr3t")
+	writeBundle(t, root, "args:\n  USER:\n    type: string\n  TOKEN:\n    type: secret\n")
+	t.Setenv("KLEPKG_APP__USER", "alice")
+	t.Setenv("KLEPKG_APP__TOKEN", "s3cr3t")
 
 	if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err != nil {
 		t.Fatal(err)
@@ -144,6 +217,9 @@ func TestRunKeepsSecretsSeparate(t *testing.T) {
 	if !strings.Contains(string(configData), "alice") {
 		t.Fatalf("non-secret file should contain the plain value: %s", configData)
 	}
+	if filepath.Base(configPath(root)) != "bundle-config.yaml" {
+		t.Fatalf("unexpected config path %s", configPath(root))
+	}
 
 	info, err := os.Stat(secretsPath(root))
 	if err != nil {
@@ -157,15 +233,15 @@ func TestRunKeepsSecretsSeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values["USER"] != "alice" || values["TOKEN"] != "s3cr3t" {
+	if values["app/USER"] != "alice" || values["app/TOKEN"] != "s3cr3t" {
 		t.Fatalf("LoadValues = %v", values)
 	}
 }
 
 func TestRunSkipsSecretsFileWhenUnused(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "variables:\n  - name: USER\n    type: string\n")
-	t.Setenv("KLEPKG_USER", "alice")
+	writeBundle(t, root, "args:\n  USER:\n    type: string\n")
+	t.Setenv("KLEPKG_APP__USER", "alice")
 
 	if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err != nil {
 		t.Fatal(err)
@@ -175,9 +251,32 @@ func TestRunSkipsSecretsFileWhenUnused(t *testing.T) {
 	}
 }
 
+func TestRunPreservesExpressionAndBundleValues(t *testing.T) {
+	root := t.TempDir()
+	writeBundle(t, root, "args:\n  A:\n    type: string\n  B:\n    type: string\n    default: shared\n")
+	writeFile(t, filepath.Join(root, "bundle-config.yaml"), `schema: 1
+values:
+  RELEASE: "v2"
+  app/A: "${app/B}"
+  app/B: "${RELEASE}"
+`)
+	if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	configData, err := os.ReadFile(configPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"RELEASE", "${app/B}", "${RELEASE}"} {
+		if !strings.Contains(string(configData), want) {
+			t.Fatalf("configure did not preserve %q: %s", want, configData)
+		}
+	}
+}
+
 func TestInteractiveSecretIsNotEchoed(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "variables:\n  - name: TOKEN\n    type: secret\n")
+	writeBundle(t, root, "args:\n  TOKEN:\n    type: secret\n")
 
 	var output bytes.Buffer
 	if err := Run(Options{Root: root, Input: strings.NewReader("hunter2\n"), Output: &output}); err != nil {
@@ -191,7 +290,9 @@ func TestInteractiveSecretIsNotEchoed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values["TOKEN"] != "hunter2" {
-		t.Fatalf("TOKEN = %q", values["TOKEN"])
+	if values["app/TOKEN"] != "hunter2" {
+		t.Fatalf("TOKEN = %q", values["app/TOKEN"])
 	}
 }
+
+var _ = fmt.Sprintf

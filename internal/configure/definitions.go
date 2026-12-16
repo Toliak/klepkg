@@ -2,49 +2,34 @@ package configure
 
 import (
 	"path/filepath"
-	"regexp"
 
 	"github.com/toliak/klepkg/internal/loader"
 	"github.com/toliak/klepkg/internal/model"
-	"github.com/toliak/klepkg/internal/schema"
-)
-
-const (
-	typeString = "string"
-	typeSecret = "secret"
-	typeBool   = "bool"
-	typePath   = "path"
-	typeEnum   = "enum"
 )
 
 type definitions struct {
 	path      string
 	variables []model.Variable
-	byName    map[string]model.Variable
-	regexes   map[string]*regexp.Regexp
+	byID      map[string]model.Variable
 }
 
 func loadDefinitions(root string) (*definitions, error) {
-	bundlePath := filepath.Join(root, loader.BundleFileName)
-
-	decl, err := loader.LoadDeclarative(root)
+	root = filepath.Clean(root)
+	b, err := loader.Load(root)
 	if err != nil {
 		return nil, err
 	}
-
-	regexes, err := schema.CompileVariables(decl.Config.Variables, bundlePath)
+	variables, err := b.LoadVariableDefinitions()
 	if err != nil {
 		return nil, err
 	}
-
 	defs := &definitions{
-		path:      bundlePath,
-		variables: decl.Config.Variables,
-		byName:    make(map[string]model.Variable, len(decl.Config.Variables)),
-		regexes:   regexes,
+		path:      filepath.Join(root, loader.BundleConfigFileName),
+		variables: variables,
+		byID:      make(map[string]model.Variable, len(variables)),
 	}
-	for _, variable := range decl.Config.Variables {
-		defs.byName[variable.Name] = variable
+	for _, variable := range variables {
+		defs.byID[variable.ID] = variable
 	}
 	return defs, nil
 }

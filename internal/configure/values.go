@@ -1,51 +1,26 @@
 package configure
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/toliak/klepkg/internal/loader"
 	"github.com/toliak/klepkg/internal/model"
 	"github.com/toliak/klepkg/internal/schema"
 )
 
 func bundleDir(root string) string {
-	return filepath.Join(root, ".bundle")
+	return filepath.Join(root, loader.BundleStateDir)
 }
 
 func configPath(root string) string {
-	return filepath.Join(bundleDir(root), "config.yaml")
+	return filepath.Join(root, loader.BundleConfigFileName)
 }
 
 func secretsPath(root string) string {
-	return filepath.Join(bundleDir(root), "config.secrets")
-}
-
-func loadConfigValues(path string) (map[string]string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return map[string]string{}, nil
-		}
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return map[string]string{}, nil
-	}
-
-	var file model.ConfigFile
-	if err := schema.Decode(path, data, &file); err != nil {
-		return nil, err
-	}
-	if err := schema.RequireVersion(path, file.Schema, "config"); err != nil {
-		return nil, err
-	}
-	if file.Values == nil {
-		return map[string]string{}, nil
-	}
-	return file.Values, nil
+	return filepath.Join(bundleDir(root), loader.ConfigSecretsFileName)
 }
 
 func loadAnswers(path string, defs *definitions) (map[string]string, error) {
@@ -58,7 +33,7 @@ func loadAnswers(path string, defs *definitions) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	if len(bytes.TrimSpace(data)) == 0 {
+	if len(strings.TrimSpace(string(data))) == 0 {
 		return answers, nil
 	}
 
@@ -67,7 +42,7 @@ func loadAnswers(path string, defs *definitions) (map[string]string, error) {
 		return nil, err
 	}
 	for name := range raw {
-		if _, ok := defs.byName[name]; !ok {
+		if _, ok := defs.byID[name]; !ok {
 			return nil, fmt.Errorf("%s: unknown variable %q", path, name)
 		}
 		answers[name] = raw[name]
@@ -75,28 +50,51 @@ func loadAnswers(path string, defs *definitions) (map[string]string, error) {
 	return answers, nil
 }
 
-func envValue(name string) (string, bool) {
-	if value, ok := os.LookupEnv("KLEPKG_" + name); ok && value != "" {
-		return value, true
+func envKey(value string) string {
+	var b strings.Builder
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z':
+			b.WriteRune(r - 'a' + 'A')
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
 	}
-	if value, ok := os.LookupEnv(name); ok && value != "" {
-		return value, true
+	return b.String()
+}
+
+func envValue(variable model.Variable) (string, bool) {
+	local, name, _ := strings.Cut(variable.ID, "/")
+	candidates := []string{
+		"KLEPKG_" + envKey(local) + "__" + envKey(name),
+		"KLEPKG_" + envKey(name),
+	}
+	for _, key := range candidates {
+		if value, ok := os.LookupEnv(key); ok && value != "" {
+			return value, true
+		}
 	}
 	return "", false
 }
 
-func currentValue(variable model.Variable, existing, existingSecrets, answers map[string]string) string {
-	if value, ok := existing[variable.Name]; ok {
-		return value
+func currentValue(variable model.Variable, existing, existingSecrets, answers map[string]string) (string, string) {
+	if value, ok := existing[variable.ID]; ok {
+		return value, "existing"
 	}
-	if value, ok := existingSecrets[variable.Name]; ok {
-		return value
+	if value, ok := existingSecrets[variable.ID]; ok {
+		return value, "secret"
 	}
-	if value, ok := answers[variable.Name]; ok {
-		return value
+	if value, ok := answers[variable.ID]; ok {
+		return value, "answers"
 	}
-	if value, ok := envValue(variable.Name); ok {
-		return value
+	if value, ok := envValue(variable); ok {
+		return value, "env"
 	}
-	return variable.Default
+	return variable.Default, "default"
+}
+
+func isExpression(value string) bool {
+	return strings.Contains(value, "${")
 }

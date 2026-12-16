@@ -100,6 +100,23 @@ def assert_times_equal_subset(
 def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     root = bundle_root
 
+    answers = root / "answers.yaml"
+    answers.write_text("app/CUSTOM_CHOICE: raw-custom\n")
+    run(
+        root,
+        [
+            str(klepkg_bin),
+            "configure",
+            "--defaults",
+            "--answers",
+            str(answers),
+        ],
+    )
+    config_text = read_text(root / "bundle-config.yaml")
+    assert "${RELEASE}" in config_text, config_text
+    assert "app/LABEL" in config_text, config_text
+    assert "raw-custom" in config_text, config_text
+
     checked = run(root, [str(klepkg_bin), "check"])
     assert "12 build node(s)" in checked.stdout, checked.stdout
 
@@ -115,6 +132,10 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert first_helper == second_helper, "helper generation is not deterministic"
     assert b"--build-context" in first_helper
     assert b"--output" in first_helper
+    assert b"--arg 'LABEL=fixture-label'" in first
+    assert b"--arg 'LABEL=middle-label'" in first
+    assert b"--arg 'FORMATTED=fixture-label-formatted'" in first
+    assert b"--arg 'CUSTOM_CHOICE=raw-custom'" in first
     assert b"podman cp" not in first + first_helper
     assert not (root / "build").exists(), "generate created build state"
 

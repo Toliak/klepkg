@@ -43,8 +43,9 @@ the exact embedded schema to stdout, for example:
 
 - `bundle.yaml` — single declarative configuration: package references, `targets`
   (platform, optional compatibility family, and either a pinned base image or a
-  package-built base image reference), `repositories`, default target, and
-  `variables` (environment-variable definitions, no secret values)
+  package-built base image reference), `repositories`, and default target
+- `bundle-config.yaml` — committed non-secret configuration values and wiring
+  expressions keyed by bundle-local value name or `<local-package>/<ARG>`
 - `repositories.lock` — resolved external repository revisions
 - `klepkgw` — stable wrapper copy; canonical source at `wrapper/klepkgw`
 - `klepkgw.conf` — shell-compatible tool version, release URL, and per-architecture hashes
@@ -85,6 +86,71 @@ Dependency packages are passed as named Podman build contexts
 consumes them with `COPY --from=deps_<dependency-name>` or `RUN --mount=...`;
 archive artifacts remain `.tar.zst` files and raw artifacts remain files. The
 tool does not copy or pre-extract dependency trees.
+
+## Configuration
+
+Package arguments are declared in each package's `ARG.yaml` and are
+package-scoped (`<local-package>/<ARG>`); the same ARG name in different
+packages is independent. Definitions support `prompt`, `type` (`string`,
+`secret`, `bool`, `path`, `enum`), `default`, `required`, `validate`, `enum`,
+`choices`, and `allow_custom`:
+
+```yaml
+schema: 1
+args:
+  VERSION:
+    type: string
+    default: stable
+    choices:
+      - name: stable
+        value: "1.2.3"
+      - name: next
+        value: "2.0.0-rc1"
+    allow_custom: true
+  URL:
+    type: string
+    default: "https://example.invalid/${VERSION}/artifact"
+```
+
+Choosing a choice name resolves to its `value`; custom strings are accepted
+when `allow_custom` is true (the default). Enums remain strict literal lists.
+Package defaults may reference other ARGs in the same package with `${NAME}`.
+
+`bundle-config.yaml` is the single place for committed non-secret values,
+overrides, wiring, and derived bundle-local values:
+
+```yaml
+schema: 1
+values:
+  RELEASE: "1.2.3"
+  RELEASE_URL: "https://example.invalid/${RELEASE}/artifact"
+  pinp/VERSION: "${RELEASE}"
+  other/VERSION: "${RELEASE}"
+```
+
+Keys containing `/` are package-scoped variables; unqualified keys are
+bundle-local values (never prompted and not auto-passed as build ARGs). In
+bundle scope `${NAME}` refers to a bundle-local value and `${package/ARG}` to a
+package variable. References resolve recursively with cycle detection, and
+secret-tainted values may not leak into non-secret values, target fields,
+build ARGs, generated files, logs, or manifests. Explicit values in
+`bundle-config.yaml` override package defaults. `bundle.yaml` targets may also
+use `${...}` expansions.
+
+`klepkg configure` loads package `ARG.yaml` definitions, prompts for package
+variables not supplied by expressions, and writes non-secret overrides to
+`bundle-config.yaml` atomically. It preserves bundle-local and `${...}` wiring
+entries, but rewrites the file deterministically: hand-authored comments and
+formatting in `bundle-config.yaml` are not preserved. Secret values are never
+stored there; they live in the ignored `.bundle/config.secrets` (mode 0600).
+Package arguments whose type is `secret` are rejected during `check`/`generate`
+until a non-ARG secret mechanism exists, so secrets never become ordinary build
+ARGs.
+
+For non-interactive configuration, use `--defaults` or `--answers FILE` (keys
+are scoped IDs such as `pinp/VERSION`). Environment variables named
+`KLEPKG_<LOCAL>__<ARG>` (for example `KLEPKG_PINP__VERSION`) override values
+when not already configured; `KLEPKG_<ARG>` is also accepted.
 
 `klepkg generate` writes `generated/Makefile` and its deterministic sibling
 `generated/klepkg-build.sh`. The Makefile contains the resolved graph, stamp
