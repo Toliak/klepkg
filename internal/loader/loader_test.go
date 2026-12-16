@@ -48,7 +48,7 @@ args:
 
 func TestLoadDeclarativeRejectsUnsupportedSchema(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 2\ndefault_target: debian\npackages:\n  - \"local:app\"\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    type: local\n    path: packages\nvariables: []\n")
+	writeBundle(t, root, "schema: 2\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables: []\n")
 	if _, err := LoadDeclarative(root); err == nil {
 		t.Fatal("expected unsupported schema error")
 	}
@@ -56,7 +56,7 @@ func TestLoadDeclarativeRejectsUnsupportedSchema(t *testing.T) {
 
 func TestLoadDeclarativeRejectsEscapingRepositoryName(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\npackages:\n  - \"local:app\"\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  ../evil:\n    type: local\n    path: packages\nvariables: []\n")
+	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  ../evil:\n    type: local\n    path: packages\nvariables: []\n")
 	if _, err := LoadDeclarative(root); err == nil {
 		t.Fatal("expected escaping repository name error")
 	}
@@ -64,7 +64,7 @@ func TestLoadDeclarativeRejectsEscapingRepositoryName(t *testing.T) {
 
 func TestLoadDeclarativeAcceptsNoLockOrConfig(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\npackages:\n  - \"local:app\"\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    type: local\n    path: packages\nvariables: []\n")
+	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables: []\n")
 	if _, err := LoadDeclarative(root); err != nil {
 		t.Fatalf("expected no error without lock or config: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestLoadDeclarativeAcceptsNoLockOrConfig(t *testing.T) {
 
 func TestLoadRequiresLockAndConfig(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\npackages:\n  - \"local:app\"\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    type: local\n    path: packages\nvariables: []\n")
+	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables: []\n")
 	if _, err := Load(root); err == nil {
 		t.Fatal("expected error without lock file")
 	}
@@ -86,7 +86,7 @@ func TestLoadRequiresLockAndConfig(t *testing.T) {
 
 func TestLoadRequiresConfigForRequiredVariable(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\npackages:\n  - \"local:app\"\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    type: local\n    path: packages\nvariables:\n  - name: TOKEN\n    type: secret\n    required: true\n")
+	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables:\n  - name: TOKEN\n    type: secret\n    required: true\n")
 	if err := os.WriteFile(filepath.Join(root, "repositories.lock"), []byte("schema: 1\nrepositories: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestLoadRequiresConfigForRequiredVariable(t *testing.T) {
 
 func TestLoadRejectsDuplicateVariable(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\npackages:\n  - \"local:app\"\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    type: local\n    path: packages\nvariables:\n  - name: A\n    type: string\n  - name: A\n    type: string\n\n")
+	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables:\n  - name: A\n    type: string\n  - name: A\n    type: string\n\n")
 	if _, err := LoadDeclarative(root); err == nil {
 		t.Fatal("expected duplicate variable error")
 	}
@@ -105,7 +105,7 @@ func TestLoadRejectsDuplicateVariable(t *testing.T) {
 
 func TestLoadDeclarativeKeepsConfigOut(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\npackages:\n  - \"local:app\"\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    type: local\n    path: packages\nvariables: []\n")
+	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/debian:latest\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables: []\n")
 	if _, err := LoadDeclarative(root); err != nil {
 		t.Fatalf("declarative load must not read .bundle state: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestLoadDeclarativeKeepsConfigOut(t *testing.T) {
 
 func TestSecretVariableNotExpandedInLoad(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "schema: 1\ndefault_target: debian\npackages:\n  - \"local:app\"\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/${SECRET}\nrepositories:\n  local:\n    type: local\n    path: packages\nvariables:\n  - name: SECRET\n    type: secret\n    required: true\n")
+	writeBundle(t, root, "schema: 1\ndefault_target: debian\ntargets:\n  debian:\n    platform: linux/amd64\n    base_image: docker.io/library/${SECRET}\nrepositories:\n  local:\n    packages:\n      - name: app\n    type: local\n    path: packages\nvariables:\n  - name: SECRET\n    type: secret\n    required: true\n")
 	b, err := LoadDeclarative(root)
 	if err != nil {
 		t.Fatalf("declarative load: %v", err)

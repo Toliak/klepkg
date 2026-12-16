@@ -1,0 +1,9 @@
+schema: 1
+name: middle
+version: "1.0.0"
+revision: "1"
+containerfile: Containerfile
+outputs:
+  note:
+    path: /out/extra-note.txt
+    mode: raw

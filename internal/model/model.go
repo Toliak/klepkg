@@ -11,7 +11,6 @@ const (
 type Bundle struct {
 	Schema        int                   `yaml:"schema"`
 	DefaultTarget string                `yaml:"default_target"`
-	Packages      []string              `yaml:"packages"`
 	Targets       map[string]Target     `yaml:"targets"`
 	Repositories  map[string]Repository `yaml:"repositories"`
 	Variables     []Variable            `yaml:"variables"`
@@ -23,10 +22,18 @@ type Target struct {
 }
 
 type Repository struct {
-	Type string `yaml:"type"`
-	Path string `yaml:"path"`
-	URL  string `yaml:"url"`
-	Ref  string `yaml:"ref"`
+	Type               string            `yaml:"type"`
+	Path               string            `yaml:"path"`
+	URL                string            `yaml:"url"`
+	Ref                string            `yaml:"ref"`
+	Packages           []BundlePackage   `yaml:"packages"`
+	RenameDependencies map[string]string `yaml:"rename_dependencies"`
+}
+
+type BundlePackage struct {
+	Name               string            `yaml:"name"`
+	LocalName          string            `yaml:"local_name"`
+	RenameDependencies map[string]string `yaml:"rename_dependencies"`
 }
 
 type LockFile struct {
@@ -74,10 +81,9 @@ type Output struct {
 }
 
 type BuildDependency struct {
-	Repository string   `yaml:"repository"`
-	Package    string   `yaml:"package"`
-	Outputs    []string `yaml:"outputs"`
-	Version    string   `yaml:"version"`
+	Package string   `yaml:"package"`
+	Outputs []string `yaml:"outputs"`
+	Version string   `yaml:"version"`
 }
 
 type ArgFile struct {
@@ -101,6 +107,7 @@ type Node struct {
 	ID              string
 	Repository      string
 	Package         string
+	LocalName       string
 	PackageVersion  string
 	PackageRevision string
 	PackageDir      string
@@ -114,12 +121,14 @@ type Node struct {
 }
 
 type ArtifactRef struct {
-	NodeID     string
-	Repository string
-	Package    string
-	Artifact   string
-	Mode       string
-	Filename   string
+	NodeID         string
+	DependencyName string
+	Repository     string
+	Package        string
+	LocalName      string
+	Artifact       string
+	Mode           string
+	Filename       string
 }
 
 func NodeID(repository, pkg, target string) string {

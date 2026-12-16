@@ -43,6 +43,7 @@ func testPlan(t *testing.T) *model.Plan {
 		ID:              baseID,
 		Repository:      "local",
 		Package:         "base",
+		LocalName:       "base",
 		PackageVersion:  "1.0",
 		PackageRevision: "1",
 		PackageDir:      baseDir,
@@ -60,6 +61,7 @@ func testPlan(t *testing.T) *model.Plan {
 		ID:              appID,
 		Repository:      "local",
 		Package:         "app",
+		LocalName:       "app",
 		PackageVersion:  "1.0",
 		PackageRevision: "1",
 		PackageDir:      appDir,
@@ -72,8 +74,8 @@ func testPlan(t *testing.T) *model.Plan {
 			"bin": {Path: "/out/bin", Mode: model.OutputModeArchive},
 		},
 		Dependencies: []model.ArtifactRef{
-			{NodeID: baseID, Repository: "local", Package: "base", Artifact: "lib", Mode: model.OutputModeArchive},
-			{NodeID: baseID, Repository: "local", Package: "base", Artifact: "src", Mode: model.OutputModeRaw, Filename: "src.tar.gz"},
+			{NodeID: baseID, DependencyName: "base", Repository: "local", Package: "base", LocalName: "base", Artifact: "lib", Mode: model.OutputModeArchive},
+			{NodeID: baseID, DependencyName: "base", Repository: "local", Package: "base", LocalName: "base", Artifact: "src", Mode: model.OutputModeRaw, Filename: "src.tar.gz"},
 		},
 	}
 
@@ -91,6 +93,7 @@ func TestRenderRejectsUnsafeNames(t *testing.T) {
 	}{
 		{"empty repository", func(p *model.Plan) { p.Nodes[p.Order[0]].Repository = "" }},
 		{"dot package", func(p *model.Plan) { p.Nodes[p.Order[0]].Package = "." }},
+		{"dot local package", func(p *model.Plan) { p.Nodes[p.Order[0]].LocalName = "." }},
 		{"dotdot target", func(p *model.Plan) { p.Nodes[p.Order[0]].Target = ".." }},
 		{"slash artifact", func(p *model.Plan) {
 			n := p.Nodes[p.Order[0]]
@@ -103,6 +106,10 @@ func TestRenderRejectsUnsafeNames(t *testing.T) {
 			n.Outputs["src"] = out
 		}},
 		{"nul package", func(p *model.Plan) { p.Nodes[p.Order[0]].Package = "bad\x00name" }},
+		{"slash dependency name", func(p *model.Plan) {
+			n := p.Nodes[p.Order[1]]
+			n.Dependencies[0].DependencyName = "../escape"
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -128,12 +135,18 @@ func TestRenderDeterministic(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Fatal("Render output is not deterministic")
 	}
+	if !bytes.Equal(RenderHelper(), RenderHelper()) {
+		t.Fatal("helper output is not deterministic")
+	}
 	for _, want := range []string{
 		"SHELL := /bin/sh",
 		".ONESHELL:",
-		"build/debian/local/base/.stamp",
-		`"$$pubtmp/manifest.json"`,
-		"build/debian/local/app/.stamp",
+		"KLEPKG_HELPER :=",
+		"build/debian/base/.stamp",
+		"build/debian/app/.stamp",
+		"--context 'deps_base'",
+		"--artifact 'lib' 'archive' '/out/lib' 'lib.tar.zst'",
+		"build/debian/base/.stamp",
 	} {
 		if !bytes.Contains(first, []byte(want)) {
 			t.Fatalf("Render output missing %q", want)
@@ -143,24 +156,30 @@ func TestRenderDeterministic(t *testing.T) {
 
 func TestGenerateLeavesUnchangedFile(t *testing.T) {
 	plan := testPlan(t)
-	target := filepath.Join(t.TempDir(), "Makefile")
+	dir := t.TempDir()
+	target := filepath.Join(dir, "Makefile")
+	helper := filepath.Join(dir, HelperFileName)
 
 	if err := Generate(plan, target); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Unix(1000, 0)
-	if err := os.Chtimes(target, old, old); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{target, helper} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := Generate(plan, target); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !info.ModTime().Equal(old) {
-		t.Fatalf("unchanged file was rewritten: modtime %v, want %v", info.ModTime(), old)
+	for _, path := range []string{target, helper} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.ModTime().Equal(old) {
+			t.Fatalf("unchanged file %s was rewritten: modtime %v, want %v", path, info.ModTime(), old)
+		}
 	}
 }
 
@@ -191,7 +210,14 @@ func TestGenerateReplacesChangedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "Makefile" {
+	if len(entries) != 2 || entries[0].Name() != "Makefile" || entries[1].Name() != HelperFileName {
 		t.Fatalf("unexpected leftover files in %s: %v", dir, entries)
+	}
+	helper, err := os.ReadFile(filepath.Join(dir, HelperFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(helper, RenderHelper()) {
+		t.Fatal("changed plan did not replace the helper")
 	}
 }

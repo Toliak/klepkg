@@ -1,0 +1,5 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS build
+RUN mkdir -p /out && printf 'extra-note\n' > /out/extra-note.txt
+FROM scratch AS artifact
+COPY --from=build /out /out

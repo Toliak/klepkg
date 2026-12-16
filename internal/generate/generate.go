@@ -9,26 +9,36 @@ import (
 	"github.com/toliak/klepkg/internal/model"
 )
 
-// Generate renders plan and writes it to path atomically. It creates the parent
-// directory, writes through a temporary file in the same directory, and leaves
-// an existing file untouched when the rendered bytes are unchanged.
+// Generate renders the plan and writes the Makefile and its helper atomically.
+// Existing files are left untouched when their rendered bytes are unchanged.
 func Generate(plan *model.Plan, path string) error {
-	data, err := Render(plan)
+	makefile, err := Render(plan)
 	if err != nil {
 		return err
 	}
+	helper := RenderHelper()
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("generate: create %s: %w", dir, err)
+	}
+	helperPath := filepath.Join(dir, HelperFileName)
+	if err := writeAtomic(helperPath, helper, 0o644); err != nil {
+		return err
+	}
+	if err := writeAtomic(path, makefile, 0o644); err != nil {
+		return err
+	}
+	return nil
+}
 
+func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	existing, readErr := os.ReadFile(path)
 	if readErr == nil && bytes.Equal(existing, data) {
 		return nil
 	}
 
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("generate: create %s: %w", dir, err)
-	}
-
-	f, err := os.CreateTemp(dir, ".klepkg-makefile-*")
+	f, err := os.CreateTemp(dir, ".klepkg-*")
 	if err != nil {
 		return fmt.Errorf("generate: create temporary file: %w", err)
 	}
@@ -51,7 +61,7 @@ func Generate(plan *model.Plan, path string) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("generate: close %s: %w", tmpName, err)
 	}
-	if err := os.Chmod(tmpName, 0o644); err != nil {
+	if err := os.Chmod(tmpName, mode); err != nil {
 		return fmt.Errorf("generate: chmod %s: %w", tmpName, err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {

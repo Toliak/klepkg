@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/toliak/klepkg/internal/model"
@@ -55,6 +56,9 @@ func LoadDeclarative(root string) (*Bundle, error) {
 	if err := validateRepositories(b.Config.Repositories, bundlePath); err != nil {
 		return nil, err
 	}
+	if err := validatePackageSelections(b.Config.Repositories, bundlePath); err != nil {
+		return nil, err
+	}
 	if err := validateTargets(b.Config.Targets, bundlePath); err != nil {
 		return nil, err
 	}
@@ -94,6 +98,80 @@ func validateRepositories(repos map[string]model.Repository, bundlePath string) 
 			}
 		default:
 			return fmt.Errorf("%s: repository %q: unsupported type %q (want %q or %q)", bundlePath, name, repo.Type, repository.TypeLocal, repository.TypeGit)
+		}
+	}
+	return nil
+}
+
+func validatePackageSelections(repos map[string]model.Repository, bundlePath string) error {
+	localOwners := map[string]string{}
+	repoNames := make([]string, 0, len(repos))
+	for name := range repos {
+		repoNames = append(repoNames, name)
+	}
+	sort.Strings(repoNames)
+	for _, repoName := range repoNames {
+		repo := repos[repoName]
+		if err := validateRenameMap(bundlePath, fmt.Sprintf("repository %q", repoName), repo.RenameDependencies); err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, pkg := range repo.Packages {
+			label := fmt.Sprintf("repository %q package", repoName)
+			if !ValidName(pkg.Name) {
+				return fmt.Errorf("%s: %s: invalid package name %q", bundlePath, label, pkg.Name)
+			}
+			if seen[pkg.Name] {
+				return fmt.Errorf("%s: repository %q: duplicate package %q", bundlePath, repoName, pkg.Name)
+			}
+			seen[pkg.Name] = true
+			local := pkg.LocalName
+			if local == "" {
+				local = pkg.Name
+			}
+			if !ValidName(local) {
+				return fmt.Errorf("%s: repository %q package %q: invalid local_name %q", bundlePath, repoName, pkg.Name, pkg.LocalName)
+			}
+			source := repoName + ":" + pkg.Name
+			if prev, ok := localOwners[local]; ok {
+				return fmt.Errorf("%s: local package name %q collides between %q and %q", bundlePath, local, prev, source)
+			}
+			localOwners[local] = source
+			if err := validateRenameMap(bundlePath, fmt.Sprintf("repository %q package %q", repoName, pkg.Name), pkg.RenameDependencies); err != nil {
+				return err
+			}
+		}
+	}
+	for _, repoName := range repoNames {
+		repo := repos[repoName]
+		if err := validateRenameTargets(bundlePath, fmt.Sprintf("repository %q", repoName), repo.RenameDependencies, localOwners); err != nil {
+			return err
+		}
+		for _, pkg := range repo.Packages {
+			if err := validateRenameTargets(bundlePath, fmt.Sprintf("repository %q package %q", repoName, pkg.Name), pkg.RenameDependencies, localOwners); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateRenameTargets(bundlePath, scope string, rules map[string]string, localOwners map[string]string) error {
+	for from, to := range rules {
+		if _, ok := localOwners[to]; !ok {
+			return fmt.Errorf("%s: %s: dependency rename %q targets local package %q, which is not selected", bundlePath, scope, from, to)
+		}
+	}
+	return nil
+}
+
+func validateRenameMap(bundlePath, scope string, rules map[string]string) error {
+	for from, to := range rules {
+		if !ValidName(from) {
+			return fmt.Errorf("%s: %s: invalid rename source %q", bundlePath, scope, from)
+		}
+		if !ValidName(to) {
+			return fmt.Errorf("%s: %s: invalid rename target %q", bundlePath, scope, to)
 		}
 	}
 	return nil

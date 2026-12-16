@@ -17,7 +17,7 @@ Run these on the host from a bundle root, or pass `--root <dir>`:
 klepkg init [--update]          # materialize repositories and write the lock
 klepkg configure [--defaults]   # collect environment values
 klepkg check                    # validate offline; no writes or Podman
-klepkg generate                 # validate and write generated/Makefile
+klepkg generate                 # validate and write generated Makefile + helper
 klepkg --version
 ```
 
@@ -35,20 +35,40 @@ a temporary file and leaves the previous Makefile untouched on failure.
 - `.tool/klepkg` — ignored downloaded tool
 - `packages/` — optional bundle-local packages
 
-`bundle.yaml` `packages` is the exhaustive set of packages in the build plan.
-Build dependencies are not selected automatically: every transitive dependency
-must also be listed. Packages present in a repository but omitted from the bundle
-are ignored. `bundle.yaml`'s `repositories` section and `repositories.lock`
-describe repository sources and revisions, not package membership. Every target
-defined under `targets` is enabled; `default_target` must name one of them.
+Package selections live under each repository in `bundle.yaml` and form the
+exhaustive set of packages in the build plan. Build dependencies are not
+selected automatically: every transitive dependency must also be listed.
+Packages present in a repository but omitted from the bundle are ignored.
+`repositories.lock` pins external repository revisions. Every target defined
+under `targets` is enabled; `default_target` must name one of them.
+
+Each selected package has a bundle-local name (defaulting to its source name)
+and an optional `local_name`. Local names must be unique across the bundle.
+Repository-level and package-level `rename_dependencies` rules map dependency
+names written in `INFO.yaml` to final local package names; package rules
+override repository rules. Package dependency entries contain package names
+only, without repository qualification.
 
 A package contains `INFO.yaml`, optional `ARG.yaml`, a `Containerfile` or
-target-specific Containerfiles, and optional `overlay/`. Outputs are normally
-deterministic `.tar.zst` archives; an output may declare `mode: raw` to publish
-a single file byte-identically.
+target-specific Containerfiles, and optional `overlay/`. Final Containerfile
+stages must be artifact-only (for example `FROM scratch AS artifact` copying
+declared outputs) because builds use local Podman `--output`. Outputs are
+normally deterministic `.tar.zst` archives; an output may declare `mode: raw`
+to publish a single file byte-identically. Build paths are
+`build/<target>/<local-package>/` and published paths are
+`out/<target>/<local-package>/`.
 
-Dependency outputs are staged under `/deps/<package>/<artifact>/` in the build
-context. Raw dependencies remain files.
+Dependency packages are passed as named Podman build contexts
+`deps_<dependency-name>=out/<target>/<local-package>/`. The package Containerfile
+consumes them with `COPY --from=deps_<dependency-name>` or `RUN --mount=...`;
+archive artifacts remain `.tar.zst` files and raw artifacts remain files. The
+tool does not copy or pre-extract dependency trees.
+
+`klepkg generate` writes `generated/Makefile` and its deterministic sibling
+`generated/klepkg-build.sh`. The Makefile contains the resolved graph, stamp
+prerequisites, and per-node build invocations; the helper owns cleanup,
+Podman invocation, output validation, packaging, manifest generation, and
+atomic publication. Both files execute without `klepkg`.
 
 ## Wrapper
 
@@ -62,9 +82,10 @@ updates the wrapper. Wrapper tests live in `test/e2e/test_klepkgw.py`.
 ## Development
 
 Requirements: Go (see `go.mod`), a POSIX shell, coreutils, `sha256sum`, `curl`
-or `wget`, Make, Podman, GNU tar with zstd support, zstd, and for the end-to-end
-suite `uv` with Python 3.13. No Git CLI is required: repository materialization
-uses pure-Go go-git v6 and supports SHA-1 and SHA-256 repositories.
+or `wget`, Make, local Podman supporting `--build-context` and `--output`, GNU
+tar with zstd support, zstd, and for the end-to-end suite `uv` with Python 3.13.
+No Git CLI is required: repository materialization uses pure-Go go-git v6 and
+supports SHA-1 and SHA-256 repositories.
 
 The Python test environment is defined by `test/pyproject.toml` and
 `test/uv.lock`; run `uv` from `test/` (or use `uv --directory test`).
@@ -92,7 +113,8 @@ KLEPKG_E2E=1 KLEPKG_BIN="$PWD/dist/klepkg-test-linux-amd64" uv --directory test 
 ```
 
 The fixture covers multiple targets, dependency chains, multiple artifacts, raw
-passthrough, no-op rebuilds, target-specific rebuilds, and failed build cleanup.
+passthrough, bundle-local renaming and dependency context aliases, artifact-only
+exports, no-op rebuilds, target-specific rebuilds, and failed build cleanup.
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
 dispatch, and `bundle:build`/`bundle:clean` without requiring Podman; the
 real-binary wrapper smoke test follows the same `KLEPKG_E2E=1` gating. The

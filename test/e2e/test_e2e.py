@@ -101,34 +101,47 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     root = bundle_root
 
     checked = run(root, [str(klepkg_bin), "check"])
-    assert "6 build node(s)" in checked.stdout, checked.stdout
+    assert "10 build node(s)" in checked.stdout, checked.stdout
 
     generated = root / "generated" / "Makefile"
+    helper = root / "generated" / "klepkg-build.sh"
     run(root, [str(klepkg_bin), "generate"])
     first = generated.read_bytes()
+    first_helper = helper.read_bytes()
     run(root, [str(klepkg_bin), "generate"])
     second = generated.read_bytes()
+    second_helper = helper.read_bytes()
     assert first == second, "generation is not deterministic"
+    assert first_helper == second_helper, "helper generation is not deterministic"
+    assert b"--build-context" in first_helper
+    assert b"--output" in first_helper
+    assert b"podman cp" not in first + first_helper
+    assert not (root / "build").exists(), "generate created build state"
 
     make(root, "-j", "2")
 
-    assert read_text(root / "out/target-a/local/base/seed/seed.txt") == "seed\n"
-    assert read_text(root / "out/target-a/local/middle/note/note.txt") == "note\n"
+    assert read_text(root / "out/target-a/base/seed/seed.txt") == "seed\n"
+    assert read_text(root / "out/target-a/middle/note/note.txt") == "note\n"
+    extra_note = root / "out/target-a/extra-middle/note/extra-note.txt"
+    assert read_text(extra_note) == "extra-note\n"
+    aliased = root / "out/target-b/aliased-app/result/result.txt"
+    assert read_text(aliased) == "extra-note\n"
 
     target_a_dir = root / "extracted" / "target-a-app"
     target_b_dir = root / "extracted" / "target-b-app"
-    extract_archive(root / "out/target-a/local/app/data.tar.zst", target_a_dir)
-    extract_archive(root / "out/target-b/local/app/data.tar.zst", target_b_dir)
+    extract_archive(root / "out/target-a/app/data.tar.zst", target_a_dir)
+    extract_archive(root / "out/target-b/app/data.tar.zst", target_b_dir)
 
-    for name, want in {
-        "base.txt": "base\n",
-        "middle.txt": "middle\n",
-        "app.txt": "app\n",
-        "note.txt": "note\n",
-        "target.txt": "target-a\n",
-    }.items():
-        assert read_text(target_a_dir / name) == want, f"target-a {name}"
-    assert read_text(target_b_dir / "target.txt") == "target-b\n"
+    for label, directory in (("target-a", target_a_dir), ("target-b", target_b_dir)):
+        middle_dir = root / "extracted" / f"{label}-middle"
+        base_dir = root / "extracted" / f"{label}-base"
+        extract_archive(directory / "middle-data.tar.zst", middle_dir)
+        extract_archive(middle_dir / "base-data.tar.zst", base_dir)
+        assert read_text(base_dir / "base.txt") == "base\n", f"{label} base"
+        assert read_text(middle_dir / "middle.txt") == "middle\n", f"{label} middle"
+        assert read_text(directory / "note.txt") == "note\n", f"{label} note"
+        assert read_text(directory / "app.txt") == "app\n", f"{label} app"
+        assert read_text(directory / "target.txt") == f"{label}\n", f"{label} target"
 
     stamps = stamp_times(root)
     time.sleep(0.05)
@@ -136,29 +149,31 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert stamp_times(root) == stamps, "no-op build modified one or more stamps"
 
     middle_a = root / "packages/middle/target-a.Containerfile"
-    changed_ns = stamps["target-a/local/middle"] + 1_000_000
+    changed_ns = stamps["target-a/middle"] + 1_000_000
     os.utime(middle_a, ns=(changed_ns, changed_ns))
     make(root, "-j", "2")
     after = stamp_times(root)
-    assert_changed(stamps, after, "target-a/local/middle", "target-a/local/app")
+    assert_changed(stamps, after, "target-a/middle", "target-a/app")
     assert_unchanged(
         stamps,
         after,
-        "target-b/local/base",
-        "target-b/local/middle",
-        "target-b/local/app",
+        "target-b/base",
+        "target-b/middle",
+        "target-b/app",
+        "target-a/extra-middle",
+        "target-a/aliased-app",
     )
 
     before_failure = stamp_times(root)
     app_a = root / "packages/app/target-a.Containerfile"
     original = app_a.read_text()
     app_a.write_text(original + "\nRUN false\n")
-    failed = make(root, "build/target-a/local/app/.stamp", check=False)
+    failed = make(root, "build/target-a/app/.stamp", check=False)
     assert failed.returncode != 0, (
         "failing build unexpectedly succeeded\n"
         f"stdout:\n{failed.stdout}\nstderr:\n{failed.stderr}"
     )
-    assert not (root / "build/target-a/local/app/.stamp").exists(), (
+    assert not (root / "build/target-a/app/.stamp").exists(), (
         "failed build left a successful stamp behind"
     )
     after_failure = stamp_times(root)
@@ -166,16 +181,32 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         before_failure,
         after_failure,
         "failed build must not update other stamps",
-        "target-a/local/base",
-        "target-a/local/middle",
+        "target-a/base",
+        "target-a/middle",
     )
     assert_unchanged(
         before_failure,
         after_failure,
-        "target-b/local/base",
-        "target-b/local/middle",
-        "target-b/local/app",
+        "target-b/base",
+        "target-b/middle",
+        "target-b/app",
     )
 
     app_a.write_text(original)
-    make(root, "build/target-a/local/app/.stamp")
+
+    broken = original.replace(
+        "FROM scratch AS artifact", "RUN rm -rf /out/data\nFROM scratch AS artifact"
+    )
+    app_a.write_text(broken)
+    missing = make(root, "build/target-a/app/.stamp", check=False)
+    assert missing.returncode != 0, "missing declared output unexpectedly succeeded"
+    assert "missing declared archive output: data" in missing.stderr, missing.stderr
+    assert not (root / "build/target-a/app/.stamp").exists(), (
+        "missing output left a successful stamp behind"
+    )
+    assert (root / "out/target-a/app/data.tar.zst").is_file(), (
+        "failed missing-output build removed the previous artifact"
+    )
+    app_a.write_text(original)
+
+    make(root, "build/target-a/app/.stamp")

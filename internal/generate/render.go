@@ -18,14 +18,24 @@ type artifactSpec struct {
 	Path         string
 	Filename     string
 	PublishedRel string
+	JSONPrefix   string
 }
 
 type depSpec struct {
-	Ref      model.ArtifactRef
-	Mode     string
-	Filename string
-	Source   string
-	Stage    string
+	Ref          model.ArtifactRef
+	Dependency   string
+	Mode         string
+	Filename     string
+	Source       string
+	PublishedRel string
+	ContextAlias string
+	ContextDir   string
+	JSONPrefix   string
+}
+
+type contextSpec struct {
+	Alias string
+	Dir   string
 }
 
 type nodeData struct {
@@ -38,6 +48,7 @@ type nodeData struct {
 	Prereqs       []string
 	Artifacts     []artifactSpec
 	Deps          []depSpec
+	Contexts      []contextSpec
 }
 
 // Render builds the complete generated Makefile for plan.
@@ -81,6 +92,7 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 	}{
 		{"repository", node.Repository},
 		{"package", node.Package},
+		{"local package", node.LocalName},
 		{"target", node.Target},
 	} {
 		if err := validateComponent(field.kind, field.value); err != nil {
@@ -88,12 +100,13 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 		}
 	}
 
-	work := path.Join("build", node.Target, node.Repository, node.Package)
+	work := path.Join("build", node.Target, node.LocalName)
+	pub := path.Join("out", node.Target, node.LocalName)
 	nd := &nodeData{
 		Node:  node,
 		Work:  work,
 		Stamp: path.Join(work, ".stamp"),
-		Pub:   path.Join("out", node.Target, node.Repository, node.Package),
+		Pub:   pub,
 	}
 
 	containerfile := node.Containerfile
@@ -129,11 +142,12 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 	}
 	nd.Artifacts = artifacts
 
-	deps, depStamps, err := prepareDeps(plan, node, work)
+	deps, contexts, depStamps, err := prepareDeps(plan, node, work)
 	if err != nil {
 		return nil, err
 	}
 	nd.Deps = deps
+	nd.Contexts = contexts
 	nd.Prereqs = append(nd.Prereqs, depStamps...)
 
 	return nd, nil
@@ -174,15 +188,19 @@ func prepareArtifacts(node *model.Node) ([]artifactSpec, error) {
 		default:
 			return nil, fmt.Errorf("generate: node %q output %q: unsupported mode %q", node.ID, name, mode)
 		}
+		spec.JSONPrefix = artifactManifestPrefix(spec)
 		result = append(result, spec)
 	}
 	return result, nil
 }
 
-func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []string, error) {
+func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []contextSpec, []string, error) {
 	refs := make([]model.ArtifactRef, len(node.Dependencies))
 	copy(refs, node.Dependencies)
 	sort.Slice(refs, func(i, j int) bool {
+		if refs[i].DependencyName != refs[j].DependencyName {
+			return refs[i].DependencyName < refs[j].DependencyName
+		}
 		if refs[i].NodeID != refs[j].NodeID {
 			return refs[i].NodeID < refs[j].NodeID
 		}
@@ -192,20 +210,32 @@ func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []
 	result := make([]depSpec, 0, len(refs))
 	stamps := make([]string, 0, len(refs))
 	seenStamps := map[string]bool{}
+	contexts := make([]contextSpec, 0)
+	seenContexts := map[string]string{}
 	for _, ref := range refs {
-		if err := validateComponent("dependency package", ref.Package); err != nil {
-			return nil, nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
+		depName := ref.DependencyName
+		if depName == "" {
+			depName = ref.Package
+		}
+		if err := validateComponent("dependency package", depName); err != nil {
+			return nil, nil, nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
+		}
+		if err := validateComponent("dependency source package", ref.Package); err != nil {
+			return nil, nil, nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
 		}
 		if err := validateComponent("dependency artifact", ref.Artifact); err != nil {
-			return nil, nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
+			return nil, nil, nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
 		}
 		if err := validateComponent("dependency repository", ref.Repository); err != nil {
-			return nil, nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
+			return nil, nil, nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
 		}
 
 		depNode := plan.Nodes[ref.NodeID]
 		if depNode == nil {
-			return nil, nil, fmt.Errorf("generate: node %q depends on unknown node %q", node.ID, ref.NodeID)
+			return nil, nil, nil, fmt.Errorf("generate: node %q depends on unknown node %q", node.ID, ref.NodeID)
+		}
+		if err := validateComponent("dependency local package", depNode.LocalName); err != nil {
+			return nil, nil, nil, fmt.Errorf("generate: node %q dependency %q: %w", node.ID, depName, err)
 		}
 		mode := ref.Mode
 		filename := ref.Filename
@@ -221,28 +251,46 @@ func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []
 			mode = model.OutputModeArchive
 		}
 
-		published := path.Join("out", depNode.Target, ref.Repository, ref.Package)
-		spec := depSpec{Ref: ref, Mode: mode, Filename: filename}
+		published := path.Join("out", depNode.Target, depNode.LocalName)
+		spec := depSpec{
+			Ref:          ref,
+			Dependency:   depName,
+			Mode:         mode,
+			Filename:     filename,
+			ContextAlias: "deps_" + depName,
+			ContextDir:   published,
+		}
 		switch mode {
 		case model.OutputModeArchive:
-			spec.Source = path.Join(published, ref.Artifact+".tar.zst")
+			spec.PublishedRel = ref.Artifact + ".tar.zst"
 		case model.OutputModeRaw:
 			if err := validateComponent("artifact filename", filename); err != nil {
-				return nil, nil, fmt.Errorf("generate: node %q dependency %q: %w", node.ID, ref.Artifact, err)
+				return nil, nil, nil, fmt.Errorf("generate: node %q dependency %q: %w", node.ID, ref.Artifact, err)
 			}
-			spec.Source = path.Join(published, ref.Artifact, filename)
+			spec.PublishedRel = path.Join(ref.Artifact, filename)
 		default:
-			return nil, nil, fmt.Errorf("generate: node %q dependency %q: unsupported mode %q", node.ID, ref.Artifact, mode)
+			return nil, nil, nil, fmt.Errorf("generate: node %q dependency %q: unsupported mode %q", node.ID, ref.Artifact, mode)
 		}
-		spec.Stage = path.Join(work, "context", "deps", ref.Package, ref.Artifact)
+		spec.Source = path.Join(published, spec.PublishedRel)
+		spec.JSONPrefix = dependencyManifestPrefix(spec, depNode)
 		result = append(result, spec)
-		stamp := path.Join("build", depNode.Target, ref.Repository, ref.Package, ".stamp")
+
+		if prev, ok := seenContexts[spec.ContextAlias]; ok {
+			if prev != spec.ContextDir {
+				return nil, nil, nil, fmt.Errorf("generate: node %q: dependency context %q collides between %q and %q", node.ID, spec.ContextAlias, prev, spec.ContextDir)
+			}
+		} else {
+			seenContexts[spec.ContextAlias] = spec.ContextDir
+			contexts = append(contexts, contextSpec{Alias: spec.ContextAlias, Dir: spec.ContextDir})
+		}
+
+		stamp := path.Join("build", depNode.Target, depNode.LocalName, ".stamp")
 		if !seenStamps[stamp] {
 			seenStamps[stamp] = true
 			stamps = append(stamps, stamp)
 		}
 	}
-	return result, stamps, nil
+	return result, contexts, stamps, nil
 }
 
 func orderedNodes(plan *model.Plan) []*model.Node {
@@ -301,19 +349,20 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString("#\n")
 	b.WriteString("# This file is deterministic and non-recursive. It parses no YAML, invokes\n")
 	b.WriteString("# neither klepkg nor Git, and does not recurse into make. Required host\n")
-	b.WriteString("# utilities: make, podman, sh, coreutils, GNU tar with zstd support, zstd,\n")
-	b.WriteString("# and sha256sum.\n")
+	b.WriteString("# utilities: make, local Podman with --build-context and --output, sh,\n")
+	b.WriteString("# coreutils, GNU tar with zstd support, zstd, and sha256sum.\n")
 	b.WriteString("\n")
 	b.WriteString("SHELL := /bin/sh\n")
 	b.WriteString(".ONESHELL:\n")
 	b.WriteString(".DELETE_ON_ERROR:\n")
 	b.WriteString(".DEFAULT_GOAL := all\n")
 	b.WriteString("\n")
+	b.WriteString("KLEPKG_HELPER := $(dir $(lastword $(MAKEFILE_LIST)))klepkg-build.sh\n")
 	b.WriteString("DEFAULT_TARGET := " + escapeMake(plan.DefaultTarget) + "\n")
 	b.WriteString("TARGET ?= $(DEFAULT_TARGET)\n")
 	b.WriteString("PACKAGE ?=\n")
 	for _, nd := range nodes {
-		b.WriteString("STAMP__" + escapeMake(nd.Node.Target) + "__" + escapeMake(nd.Node.Package) + " := " + escapeMake(nd.Stamp) + "\n")
+		b.WriteString("STAMP__" + escapeMake(nd.Node.Target) + "__" + escapeMake(nd.Node.LocalName) + " := " + escapeMake(nd.Stamp) + "\n")
 	}
 	b.WriteString("\n")
 	b.WriteString(".SECONDEXPANSION:\n")
@@ -329,6 +378,15 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString("\t@test -n \"$(STAMP__$(TARGET)__$(PACKAGE))\" || { echo \"unknown package/target: $(PACKAGE)/$(TARGET)\" >&2; exit 2; }\n")
 }
 
+func writeRecipeArg(b *strings.Builder, flag string, values ...string) {
+	b.WriteString(" \\\n\t    ")
+	b.WriteString(flag)
+	for _, value := range values {
+		b.WriteString(" ")
+		b.WriteString(makeRecipeQuote(value))
+	}
+}
+
 func writeNode(b *strings.Builder, nd *nodeData) {
 	b.WriteString("\n")
 	b.WriteString(escapeMake(nd.Stamp))
@@ -338,57 +396,18 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 		b.WriteString(escapeMake(prereq))
 	}
 	b.WriteString("\n")
+	b.WriteString("\t@sh '$(KLEPKG_HELPER)' build")
+	writeRecipeArg(b, "--work", nd.Work)
+	writeRecipeArg(b, "--out", nd.Pub)
+	writeRecipeArg(b, "--manifest-target", nd.Node.Target)
+	writeRecipeArg(b, "--manifest-package", nd.Node.LocalName)
+	writeRecipeArg(b, "--manifest-repository", nd.Node.Repository)
+	writeRecipeArg(b, "--manifest-source-package", nd.Node.Package)
+	writeRecipeArg(b, "--platform", nd.Node.Platform)
+	writeRecipeArg(b, "--base-image", nd.Node.BaseImage)
+	writeRecipeArg(b, "--containerfile", nd.Containerfile)
+	writeRecipeArg(b, "--overlay", nd.OverlayDir)
 
-	var lines []string
-	lines = append(lines,
-		"set -eu",
-		"work="+shellQuote(nd.Work),
-		`stamp="$work/.stamp"`,
-		`context="$work/context"`,
-		`tmp="$work/tmp"`,
-		"pub="+shellQuote(nd.Pub),
-		`pubtmp="$pub.tmp"`,
-		`pubold="$pub.old"`,
-		`container=''`,
-		`done=''`,
-		`cleanup() {`,
-		`  if [ -n "${container}" ]; then podman rm -f "$container" >/dev/null 2>&1 || true; fi`,
-		`  rm -rf "$tmp" "$context" "$pubtmp"`,
-		`  if [ -e "$pubold" ]; then`,
-		`    if [ ! -e "$pub" ]; then mv "$pubold" "$pub" || true; else rm -rf "$pubold"; fi`,
-		`  fi`,
-		`  if [ "${done:-}" != 1 ]; then rm -f "$stamp" "$stamp.tmp"; fi`,
-		`}`,
-		`trap cleanup EXIT HUP INT TERM`,
-		`rm -f "$stamp" "$stamp.tmp"`,
-		`rm -rf "$context" "$tmp" "$pubtmp" "$pubold"`,
-		`mkdir -p "$context" "$tmp/out" "$pubtmp" `+shellQuote(path.Dir(nd.Pub)),
-	)
-	if nd.OverlayDir != "" {
-		lines = append(lines,
-			"if [ -d "+shellQuote(nd.OverlayDir)+" ]; then cp -a "+shellQuote(nd.OverlayDir+"/.")+" \"$context/\"; fi",
-		)
-	}
-	lines = append(lines,
-		"cp "+shellQuote(nd.Containerfile)+" \"$context/Containerfile\"",
-	)
-
-	for _, dep := range nd.Deps {
-		lines = append(lines,
-			"mkdir -p "+shellQuote(dep.Stage),
-			"if [ ! -f "+shellQuote(dep.Source)+" ]; then echo "+shellQuote("missing dependency artifact: "+dep.Source)+" >&2; exit 1; fi",
-		)
-		switch dep.Mode {
-		case model.OutputModeArchive:
-			lines = append(lines, "tar --zstd -xf "+shellQuote(dep.Source)+" -C "+shellQuote(dep.Stage))
-		case model.OutputModeRaw:
-			lines = append(lines, "cp "+shellQuote(dep.Source)+" "+shellQuote(path.Join(dep.Stage, dep.Filename)))
-		}
-	}
-
-	image := imageTag(nd.Node)
-	build := "podman build --platform " + shellQuote(nd.Node.Platform) +
-		" --build-arg " + shellQuote("BASE_IMAGE="+nd.Node.BaseImage)
 	argNames := make([]string, 0, len(nd.Node.Args))
 	for name := range nd.Node.Args {
 		if name == "BASE_IMAGE" {
@@ -398,130 +417,39 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 	}
 	sort.Strings(argNames)
 	for _, name := range argNames {
-		build += " --build-arg " + shellQuote(name+"="+nd.Node.Args[name])
+		writeRecipeArg(b, "--arg", name+"="+nd.Node.Args[name])
 	}
-	build += " -t " + shellQuote(image) + ` -f "$context/Containerfile" "$context"`
-	lines = append(lines,
-		"image="+shellQuote(image),
-		build,
-		`container=$(podman create "$image")`,
-		`artifacts_json=''`,
-		`artifacts_sep=''`,
-	)
-
 	for _, artifact := range nd.Artifacts {
-		lines = append(lines,
-			"# artifact: "+artifact.Name+" ("+artifact.Mode+")",
-			"podman cp "+`"$container":`+shellQuote(artifact.Path)+" "+varJoin("tmp", "out", artifact.Name),
-			"src="+varJoin("tmp", "out", artifact.Name),
-		)
-		switch artifact.Mode {
-		case model.OutputModeArchive:
-			lines = append(lines,
-				`if [ ! -e "$src" ]; then echo `+shellQuote("missing declared output: "+artifact.Name)+` >&2; exit 1; fi`,
-				"tarball="+varJoin("tmp", artifact.Name+".tar"),
-				"tarfile="+varJoin("pubtmp", artifact.PublishedRel),
-				`if [ -d "$src" ]; then`,
-				`  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$src" -cf "$tarball" .`,
-				`else`,
-				`  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$(dirname "$src")" -cf "$tarball" "$(basename "$src")"`,
-				`fi`,
-				`zstd -q -19 -o "$tarfile" "$tarball"`,
-				`hash=$(sha256sum "$tarfile"); hash=${hash%% *}`,
-				artifactManifestLine(artifact),
-				`artifacts_sep=','`,
-			)
-		case model.OutputModeRaw:
-			lines = append(lines,
-				`if [ ! -f "$src" ]; then echo `+shellQuote("missing declared raw output: "+artifact.Name)+` >&2; exit 1; fi`,
-				"mkdir -p "+varJoin("pubtmp", artifact.Name),
-				"cp "+`"$src"`+" "+varJoin("pubtmp", artifact.Name, artifact.Filename),
-				"dst="+varJoin("pubtmp", artifact.Name, artifact.Filename),
-				`hash=$(sha256sum "$dst"); hash=${hash%% *}`,
-				artifactManifestLine(artifact),
-				`artifacts_sep=','`,
-			)
-		}
+		writeRecipeArg(b, "--artifact", artifact.Name, artifact.Mode, artifact.Path, artifact.PublishedRel, artifact.JSONPrefix)
 	}
-
-	lines = append(lines,
-		`dependencies_json=''`,
-		`dependencies_sep=''`,
-	)
+	for _, context := range nd.Contexts {
+		writeRecipeArg(b, "--context", context.Alias, context.Dir)
+	}
 	for _, dep := range nd.Deps {
-		prefix := `{"node":` + jsonString(dep.Ref.NodeID) +
-			`,"repository":` + jsonString(dep.Ref.Repository) +
-			`,"package":` + jsonString(dep.Ref.Package) +
-			`,"artifact":` + jsonString(dep.Ref.Artifact) +
-			`,"mode":` + jsonString(dep.Mode) +
-			`,"sha256":"`
-		lines = append(lines,
-			"depfile="+shellQuote(dep.Source),
-			`if [ -f "$depfile" ]; then dep_hash=$(sha256sum "$depfile"); dep_hash=${dep_hash%% *}; else dep_hash=''; fi`,
-			`dependencies_json="${dependencies_json}${dependencies_sep}"`+shellQuote(prefix)+`"${dep_hash}"`+shellQuote(`"}`),
-			`dependencies_sep=','`,
-		)
+		writeRecipeArg(b, "--dependency", dep.Dependency, dep.Mode, dep.Source, dep.JSONPrefix)
 	}
-
-	lines = append(lines,
-		`{`,
-		`  printf '{\n'`,
-		`  printf '  "schema": `+fmt.Sprintf("%d", model.SchemaVersion)+`,\n'`,
-		`  printf '  "package": %s,\n' `+shellQuote(jsonString(nd.Node.Package)),
-		`  printf '  "target": %s,\n' `+shellQuote(jsonString(nd.Node.Target)),
-		`  printf '  "repository": %s,\n' `+shellQuote(jsonString(nd.Node.Repository)),
-		`  printf '  "artifacts": [%s],\n' "$artifacts_json"`,
-		`  printf '  "dependencies": [%s]\n' "$dependencies_json"`,
-		`  printf '}\n'`,
-		`} > "$pubtmp/manifest.json"`,
-	)
-
-	lines = append(lines,
-		`rm -rf "$pubold"`,
-		`if [ -e "$pub" ]; then mv "$pub" "$pubold"; fi`,
-		`if ! mv "$pubtmp" "$pub"; then`,
-		`  rm -rf "$pub"`,
-		`  if [ -e "$pubold" ]; then mv "$pubold" "$pub"; fi`,
-		`  exit 1`,
-		`fi`,
-		`rm -rf "$pubold"`,
-		`printf 'ok\n' > "$stamp.tmp"`,
-		`mv -f "$stamp.tmp" "$stamp"`,
-		`done=1`,
-	)
-
-	for _, line := range lines {
-		b.WriteString("\t")
-		b.WriteString(strings.ReplaceAll(line, "$", "$$"))
-		b.WriteString("\n")
-	}
+	b.WriteString("\n")
 }
 
-func artifactManifestLine(artifact artifactSpec) string {
-	prefix := `{"name":` + jsonString(artifact.Name) +
+func artifactManifestPrefix(artifact artifactSpec) string {
+	return `{"name":` + jsonString(artifact.Name) +
 		`,"mode":` + jsonString(artifact.Mode) +
 		`,"file":` + jsonString(artifact.PublishedRel) +
 		`,"sha256":"`
-	suffix := `"}`
-	return `artifacts_json="${artifacts_json}${artifacts_sep}"` + shellQuote(prefix) + `"${hash}"` + shellQuote(suffix)
 }
 
-func imageTag(node *model.Node) string {
-	sanitize := func(s string) string {
-		var b strings.Builder
-		for _, r := range strings.ToLower(s) {
-			switch {
-			case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
-				b.WriteRune(r)
-			default:
-				b.WriteByte('-')
-			}
-		}
-		out := strings.Trim(b.String(), ".-_")
-		if out == "" {
-			return "node"
-		}
-		return out
-	}
-	return "localhost/klepkg-" + sanitize(node.Target) + "-" + sanitize(node.Repository) + "-" + sanitize(node.Package) + ":build"
+func dependencyManifestPrefix(dep depSpec, depNode *model.Node) string {
+	return `{"dependency":` + jsonString(dep.Dependency) +
+		`,"node":` + jsonString(dep.Ref.NodeID) +
+		`,"repository":` + jsonString(dep.Ref.Repository) +
+		`,"package":` + jsonString(dep.Ref.Package) +
+		`,"local_name":` + jsonString(depNode.LocalName) +
+		`,"artifact":` + jsonString(dep.Ref.Artifact) +
+		`,"mode":` + jsonString(dep.Mode) +
+		`,"file":` + jsonString(dep.PublishedRel) +
+		`,"sha256":"`
+}
+
+func makeRecipeQuote(s string) string {
+	return strings.ReplaceAll(shellQuote(s), "$", "$$")
 }

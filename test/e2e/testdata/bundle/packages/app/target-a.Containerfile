@@ -1,14 +1,15 @@
 ARG BASE_IMAGE
-FROM ${BASE_IMAGE}
+FROM ${BASE_IMAGE} AS build
 COPY app.marker /app.marker
-COPY deps/middle/data /incoming-middle
-COPY deps/middle/note /incoming-note
-RUN test "$(cat /incoming-middle/base.txt)" = "base" && \
-    test "$(cat /incoming-middle/middle.txt)" = "middle" && \
-    test "$(cat /incoming-note/note.txt)" = "note" && \
+COPY --from=deps_middle data.tar.zst /incoming-middle.tar.zst
+COPY --from=deps_middle note/note.txt /incoming-note.txt
+RUN test -s /incoming-middle.tar.zst && \
+    test "$(cat /incoming-note.txt)" = "note" && \
     test "$(cat /app.marker)" = "app-marker" && \
     mkdir -p /out/data && \
-    cp -a /incoming-middle/. /out/data/ && \
-    cp /incoming-note/note.txt /out/data/note.txt && \
+    cp /incoming-middle.tar.zst /out/data/middle-data.tar.zst && \
+    cp /incoming-note.txt /out/data/note.txt && \
     printf 'app\n' > /out/data/app.txt && \
     printf 'target-a\n' > /out/data/target.txt
+FROM scratch AS artifact
+COPY --from=build /out /out

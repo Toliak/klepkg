@@ -13,8 +13,10 @@ import (
 type resolver struct {
 	bundle *loader.Bundle
 
-	selected    map[string]map[string]bool
 	packageRefs []packageRef
+	entries     map[packageRef]model.BundlePackage
+	localNames  map[packageRef]string
+	byLocal     map[string]packageRef
 	infos       map[packageRef]*model.PackageInfo
 	args        map[packageRef]*model.ArgFile
 	dirs        map[packageRef]string
@@ -66,31 +68,33 @@ func (r *resolver) build() (*model.Plan, error) {
 
 func (r *resolver) collectPackages() error {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
-	if len(r.bundle.Config.Packages) == 0 {
-		return fmt.Errorf("%s: packages must not be empty", bundlePath)
+	repoNames := make([]string, 0, len(r.bundle.Config.Repositories))
+	for name := range r.bundle.Config.Repositories {
+		repoNames = append(repoNames, name)
 	}
-	r.selected = map[string]map[string]bool{}
-	seenRefs := map[string]bool{}
-	seenNames := map[string]string{}
-	for _, entry := range r.bundle.Config.Packages {
-		ref, err := parsePackageRef(entry)
-		if err != nil {
-			return fmt.Errorf("%s: %w", bundlePath, err)
+	sort.Strings(repoNames)
+	r.entries = map[packageRef]model.BundlePackage{}
+	r.localNames = map[packageRef]string{}
+	r.byLocal = map[string]packageRef{}
+	for _, repoName := range repoNames {
+		repo := r.bundle.Config.Repositories[repoName]
+		for _, entry := range repo.Packages {
+			ref := packageRef{Repository: repoName, Package: entry.Name}
+			local := entry.LocalName
+			if local == "" {
+				local = entry.Name
+			}
+			if prev, ok := r.byLocal[local]; ok {
+				return fmt.Errorf("%s: local package name %q collides between %q and %q", bundlePath, local, prev.String(), ref.String())
+			}
+			r.packageRefs = append(r.packageRefs, ref)
+			r.entries[ref] = entry
+			r.localNames[ref] = local
+			r.byLocal[local] = ref
 		}
-		key := ref.String()
-		if seenRefs[key] {
-			return fmt.Errorf("%s: duplicate selected package %q", bundlePath, entry)
-		}
-		seenRefs[key] = true
-		if prev, ok := seenNames[ref.Package]; ok {
-			return fmt.Errorf("%s: packages %q and %q share the short name %q", bundlePath, prev, key, ref.Package)
-		}
-		seenNames[ref.Package] = key
-		if r.selected[ref.Repository] == nil {
-			r.selected[ref.Repository] = map[string]bool{}
-		}
-		r.selected[ref.Repository][ref.Package] = true
-		r.packageRefs = append(r.packageRefs, ref)
+	}
+	if len(r.packageRefs) == 0 {
+		return fmt.Errorf("%s: packages must not be empty", bundlePath)
 	}
 	sort.Slice(r.packageRefs, func(i, j int) bool {
 		return r.packageRefs[i].String() < r.packageRefs[j].String()
@@ -200,6 +204,7 @@ func (r *resolver) buildNodes(targets map[string]model.Target, targetOrder []str
 				ID:              id,
 				Repository:      ref.Repository,
 				Package:         ref.Package,
+				LocalName:       r.localNames[ref],
 				PackageVersion:  info.Version,
 				PackageRevision: info.Revision,
 				PackageDir:      r.dirs[ref],
@@ -216,6 +221,7 @@ func (r *resolver) buildNodes(targets map[string]model.Target, targetOrder []str
 }
 
 func (r *resolver) resolveDependencies(nodes map[string]*model.Node, targetOrder []string) error {
+	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
 	for _, target := range targetOrder {
 		for _, ref := range r.packageRefs {
 			id := model.NodeID(ref.Repository, ref.Package, target)
@@ -223,35 +229,45 @@ func (r *resolver) resolveDependencies(nodes map[string]*model.Node, targetOrder
 			info := r.infos[ref]
 			var refs []model.ArtifactRef
 			for _, dep := range info.BuildDependencies {
-				depRef, err := r.resolveDependency(dep, ref.Repository)
+				depName := strings.TrimSpace(dep.Package)
+				if depName == "" {
+					return fmt.Errorf("%s: package %q for target %q: build dependency is missing package", bundlePath, ref.String(), target)
+				}
+				if !loader.ValidName(depName) {
+					return fmt.Errorf("%s: package %q for target %q: invalid dependency package name %q", bundlePath, ref.String(), target, depName)
+				}
+				depRef, err := r.resolveDependency(ref, depName)
 				if err != nil {
-					return fmt.Errorf("package %q for target %q: %w", ref.String(), target, err)
+					return fmt.Errorf("%s: package %q for target %q: %w", bundlePath, ref.String(), target, err)
 				}
-				depInfo, ok := r.infos[depRef]
-				if !ok {
-					return fmt.Errorf("package %q for target %q: missing dependency package %q", ref.String(), target, depRef.String())
-				}
+				depInfo := r.infos[depRef]
 				depNodeID := model.NodeID(depRef.Repository, depRef.Package, target)
-				if _, ok := nodes[depNodeID]; !ok {
-					return fmt.Errorf("package %q for target %q: dependency %q is not built for target %q", ref.String(), target, depRef.String(), target)
+				depNode := nodes[depNodeID]
+				if depNode == nil {
+					return fmt.Errorf("%s: package %q for target %q: dependency %q is not built for target %q", bundlePath, ref.String(), target, depRef.String(), target)
 				}
 				selected, err := selectOutputs(dep.Outputs, depInfo.Outputs)
 				if err != nil {
-					return fmt.Errorf("package %q for target %q: dependency %q: %w", ref.String(), target, depRef.String(), err)
+					return fmt.Errorf("%s: package %q for target %q: dependency %q: %w", bundlePath, ref.String(), target, depRef.String(), err)
 				}
 				for _, outName := range selected {
 					out := depInfo.Outputs[outName]
 					refs = append(refs, model.ArtifactRef{
-						NodeID:     depNodeID,
-						Repository: depRef.Repository,
-						Package:    depRef.Package,
-						Artifact:   outName,
-						Mode:       out.Mode,
-						Filename:   out.Filename,
+						NodeID:         depNodeID,
+						DependencyName: depName,
+						Repository:     depRef.Repository,
+						Package:        depRef.Package,
+						LocalName:      depNode.LocalName,
+						Artifact:       outName,
+						Mode:           out.Mode,
+						Filename:       out.Filename,
 					})
 				}
 			}
 			sort.Slice(refs, func(i, j int) bool {
+				if refs[i].DependencyName != refs[j].DependencyName {
+					return refs[i].DependencyName < refs[j].DependencyName
+				}
 				if refs[i].NodeID != refs[j].NodeID {
 					return refs[i].NodeID < refs[j].NodeID
 				}
@@ -263,32 +279,20 @@ func (r *resolver) resolveDependencies(nodes map[string]*model.Node, targetOrder
 	return nil
 }
 
-func (r *resolver) resolveDependency(dep model.BuildDependency, currentRepo string) (packageRef, error) {
-	pkgName := strings.TrimSpace(dep.Package)
-	if pkgName == "" {
-		return packageRef{}, fmt.Errorf("build dependency is missing package")
+func (r *resolver) resolveDependency(consumer packageRef, depName string) (packageRef, error) {
+	local := ""
+	if target, ok := r.entries[consumer].RenameDependencies[depName]; ok {
+		local = target
+	} else if target, ok := r.bundle.Config.Repositories[consumer.Repository].RenameDependencies[depName]; ok {
+		local = target
+	} else {
+		local = depName
 	}
-	repoName := strings.TrimSpace(dep.Repository)
-	if strings.Contains(pkgName, ":") {
-		ref, err := parsePackageRef(pkgName)
-		if err != nil {
-			return packageRef{}, err
-		}
-		if repoName != "" && repoName != ref.Repository {
-			return packageRef{}, fmt.Errorf("build dependency %q: repository %q conflicts with %q", pkgName, repoName, ref.Repository)
-		}
-		return ref, nil
+	depRef, ok := r.byLocal[local]
+	if !ok {
+		return packageRef{}, fmt.Errorf("dependency package %q resolves to local package %q, which is not selected", depName, local)
 	}
-	if !loader.ValidName(pkgName) {
-		return packageRef{}, fmt.Errorf("invalid dependency package name %q", pkgName)
-	}
-	if repoName != "" {
-		if !loader.ValidName(repoName) {
-			return packageRef{}, fmt.Errorf("invalid dependency repository name %q", repoName)
-		}
-		return packageRef{Repository: repoName, Package: pkgName}, nil
-	}
-	return resolveBareName(pkgName, currentRepo, r.selected)
+	return depRef, nil
 }
 
 func selectOutputs(requested []string, available map[string]model.Output) ([]string, error) {

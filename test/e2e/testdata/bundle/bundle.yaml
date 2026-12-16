@@ -1,9 +1,5 @@
 schema: 1
 default_target: target-a
-packages:
-  - local:base
-  - local:middle
-  - local:app
 targets:
   target-a:
     platform: linux/amd64
@@ -15,4 +11,18 @@ repositories:
   local:
     type: local
     path: packages
+    packages:
+      - name: base
+      - name: middle
+      - name: app
+  extra:
+    type: local
+    path: extra
+    rename_dependencies:
+      middle: extra-middle
+    packages:
+      - name: middle
+        local_name: extra-middle
+      - name: aliasapp
+        local_name: aliased-app
 variables: []

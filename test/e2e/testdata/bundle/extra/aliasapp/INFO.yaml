@@ -1,0 +1,11 @@
+schema: 1
+name: aliasapp
+version: "1.0.0"
+revision: "1"
+containerfile: Containerfile
+build_dependencies:
+  - package: middle
+outputs:
+  result:
+    path: /out/result.txt
+    mode: raw
