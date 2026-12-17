@@ -1,0 +1,104 @@
+# Configuration
+
+`bundle.yaml` declares the bundle structure in a single file: selected packages
+nested under `repositories` (with optional local names and dependency rename
+rules and optional allowlisted build environments), reusable
+`build_environments` (`build_platform`, `family`, and either a pinned base image
+or a package-built base image referencing its sole image output and
+`source_environment`), and `default_target`. Targets are artifact platforms
+derived from package `containerfiles` selectors, one target per artifact
+platform.
+
+Variable definitions live in each selected package's `ARG.yaml` and are scoped
+as `<local-package>/<ARG>`. No secret value belongs in committed files.
+
+## Package arguments
+
+Package arguments are declared in each package's `ARG.yaml` and are
+package-scoped (`<local-package>/<ARG>`); the same ARG name in different
+packages is independent. Definitions support `prompt`, `type` (`string`,
+`secret`, `bool`, `path`, `enum`), `default`, `required`, `validate`, `enum`,
+`choices`, and `allow_custom`:
+
+```yaml
+schema: 1
+args:
+  VERSION:
+    type: string
+    default: stable
+    choices:
+      - name: stable
+        value: "1.2.3"
+      - name: next
+        value: "2.0.0-rc1"
+    allow_custom: true
+  URL:
+    type: string
+    default: "https://example.invalid/${VERSION}/artifact"
+```
+
+Choosing a choice name resolves to its `value`; custom strings are accepted
+when `allow_custom` is true (the default). Enums remain strict literal lists.
+Package defaults may reference other ARGs in the same package with `${NAME}`.
+
+## Bundle values and wiring
+
+Non-secret values, overrides, and `${...}` wiring live in the committed
+`bundle-config.yaml` at the bundle root:
+
+```yaml
+schema: 1
+values:
+  RELEASE: "1.2.3"
+  RELEASE_URL: "https://example.invalid/${RELEASE}/artifact"
+  pinp/VERSION: "${RELEASE}"
+  other/VERSION: "${RELEASE}"
+```
+
+Keys containing `/` are package-scoped variables; unqualified keys are
+bundle-local values (never prompted and not auto-passed as build ARGs). In
+bundle scope `${NAME}` refers to a bundle-local value and `${package/ARG}` to a
+package variable. References resolve recursively with cycle detection, and
+secret-tainted values may not leak into non-secret values, build-environment
+fields, build ARGs, generated files, logs, or manifests. Explicit values in
+`bundle-config.yaml` override package defaults; keys like `pinp/PINP_VERSION`
+override package defaults, while unqualified keys are bundle-local values.
+`bundle.yaml` build environments may also use `${...}` expansions.
+`klepkg configure` rewrites `bundle-config.yaml` deterministically and does not
+preserve comments or hand-authored formatting.
+
+## Configure dialog
+
+`./klepkgw klepkg:configure` runs `klepkg configure` directly on the host. It
+loads package `ARG.yaml` definitions, prompts for package variables not
+supplied by expressions, updates non-secret values in `bundle-config.yaml`, and
+writes `.bundle/config.secrets` when secret values are provided. It preserves
+bundle-local and `${...}` wiring entries, but rewrites `bundle-config.yaml`
+deterministically: hand-authored comments and formatting are not preserved.
+Re-runs are idempotent and use existing answers as defaults.
+
+Configuration values are collected only by `./klepkgw klepkg:configure`;
+`./klepkgw klepkg:init` does not consume them.
+
+For non-interactive use, pass `--defaults` or an answers file:
+
+```sh
+./klepkgw klepkg:configure --answers answers.yaml
+```
+
+The answers file must be a host path readable by the `klepkg` process and uses
+scoped keys such as `pinp/PINP_VERSION`. Environment variables named
+`KLEPKG_<LOCAL>__<ARG>` (for example `KLEPKG_PINP__PINP_VERSION`), or
+`KLEPKG_<ARG>`, supply a value when the dialog would otherwise prompt and the
+variable is not already configured.
+
+## Secrets
+
+Secret values are written to the ignored `.bundle/config.secrets` with mode
+`0600` and are never stored in `bundle-config.yaml`. Secrets are never written
+into ARG values, generated Makefiles, build manifests, logs, or other committed
+files. Package arguments whose type is `secret` are rejected during
+`check`/`generate` until a non-ARG secret mechanism exists, so secrets never
+become ordinary build ARGs.
+
+`configure` is local: no network access, no Podman, no builds.

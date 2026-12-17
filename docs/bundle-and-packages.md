@@ -1,0 +1,120 @@
+# Bundle and package format
+
+`bundle.yaml` and package `INFO.yaml` are validated against embedded draft
+2020-12 JSON Schemas (`internal/schema/bundle.schema.json` and
+`internal/schema/info.schema.json`), which are the structural source of truth
+for unknown fields, required properties, name patterns, enums, target base
+alternatives, output-type constraints, and local/git repository conditions.
+The loader/resolver additionally enforces semantic rules that JSON Schema
+cannot express, such as duplicate names, references between selected packages,
+and path safety. `klepkg schema [bundle|info]` works outside a bundle and writes
+the exact embedded schema to stdout, for example:
+
+```sh
+./klepkgw klepkg:schema info > info.schema.json
+```
+
+## Bundle files
+
+- `bundle.yaml` — single declarative configuration: package references,
+  reusable `build_environments` (`build_platform`, `family`, and either a pinned
+  base image or a package-built image reference), `repositories`, and default
+  target
+- `bundle-config.yaml` — committed non-secret configuration values and wiring
+  expressions keyed by bundle-local value name or `<local-package>/<ARG>`
+- `repositories.lock` — resolved external repository revisions
+- `klepkgw` — stable wrapper copy; canonical source at `wrapper/klepkgw`
+- `klepkgw.conf` — shell-compatible tool version, release URL, and
+  per-architecture hashes
+- `.tool/klepkg` — ignored downloaded tool
+- `packages/` — optional bundle-local packages
+- `generated/Makefile` and `generated/klepkg-build.sh` — generated build files
+- `.packages/` — ignored materialized external repositories
+- `build/` and `out/` — build state and published artifacts
+
+## Bundle declarations
+
+Package selections live under each repository in `bundle.yaml` and form the
+exhaustive set of packages in the build plan. Build dependencies are not
+selected automatically: every transitive dependency must also be listed.
+Packages present in a repository but omitted from the bundle are ignored.
+`repositories.lock` pins external repository revisions.
+
+A target is an artifact platform such as `linux/amd64` or `linux/arm64`;
+targets are derived from the explicit package Containerfile selectors and must
+be realizable by at least one build environment. `default_target` must name a
+derived target.
+
+A build environment's `base` references a selected package's sole image output
+and names a `source_environment` with the same `build_platform` that builds it.
+Repositories and package selections may set unordered `environments: [...]`
+allowlists; package lists replace repository defaults, and the base-image
+package must allow its source environment.
+
+Each selected package has a bundle-local name (defaulting to its source name)
+and an optional `local_name`. Local names must be unique across the bundle.
+Repository-level and package-level `rename_dependencies` rules map dependency
+names written in `INFO.yaml` to final local package names; package rules
+override repository rules. Package dependency entries contain package names
+only, without repository qualification. A dependency may set
+`allow_cross_environment: true` to permit resolution in another allowed build
+environment when no same-environment variant exists.
+
+## Package definitions
+
+A package contains `INFO.yaml`, optional `ARG.yaml`, explicitly selected
+Containerfiles, and optional `overlay/`.
+
+`INFO.yaml` requires explicit `containerfiles` entries; each entry pairs a file
+with a `family`, supported `artifact_platforms`, and supported
+`build_platforms`. Compatibility and Containerfile selection are derived from
+those entries; overlapping Cartesian entries for the same `(family,
+artifact_platform, build_platform)` are errors.
+
+`output_type` is `rootfs` (default) or `image`. Rootfs packages must end in an
+artifact-only stage because builds use local Podman `--output`; they must
+declare explicit single-file `outputs` (`mode: raw`, the default) produced by
+the Containerfile. Output `path` and `filename` support reserved
+`${KLEPKG_BUILD_*}` and `${KLEPKG_ARTIFACT_*}` placeholders expanded per node.
+The tool publishes those files byte-identically and creates no archives on the
+host; recipes that need archives create them inside the Containerfile.
+
+Image packages declare or imply exactly one `mode: image` output and require the
+target artifact platform to equal the selected build platform; the build saves
+an OCI archive under `out/` for use as a package-built base image.
+
+Recipes receive both `KLEPKG_BUILD_PLATFORM`/`KLEPKG_BUILD_OS`/`KLEPKG_BUILD_ARCH`
+(and variant) and
+`KLEPKG_ARTIFACT_PLATFORM`/`KLEPKG_ARTIFACT_OS`/`KLEPKG_ARTIFACT_ARCH` (and
+variant) as reserved build arguments. Native and cross builds share one target
+per artifact platform. Each requested package and target selects the unique
+allowed build environment matching the host platform; multiple host matches
+require explicit `BUILD_ENVIRONMENT=<name>`, which must be allowed for every
+requested package. Different packages may therefore build in different
+environments in one invocation.
+
+Build paths are `build/<target-slug>/<build-environment>/<local-package>/` and
+published paths are
+`out/<target-slug>/<build-environment>/<local-package>/`.
+
+## Dependency handoff
+
+Dependency packages are passed as named Podman build contexts
+`deps_<dependency-name>=out/<target-slug>/<build-environment>/<local-package>/`.
+The package Containerfile consumes them with `COPY --from=deps_<dependency-name>`
+or `RUN --mount=...`; artifacts are files at `<artifact>/<filename>`. The tool
+does not copy or pre-extract dependency trees.
+
+Dependencies keep the same artifact target and build platform and prefer the
+consumer's environment; another allowed environment is used only when the
+dependency opts in with `allow_cross_environment: true`. A dependency may select
+only the artifacts it needs.
+
+## Generated build files
+
+`klepkg generate` writes `generated/Makefile` and its deterministic sibling
+`generated/klepkg-build.sh`. The Makefile contains the resolved graph, stamp
+prerequisites, and per-node build invocations; the helper owns cleanup, Podman
+invocation, output validation, file copying, manifest generation, and atomic
+publication. No archiving is performed on the host. Both files execute without
+`klepkg` and must not be edited by hand.

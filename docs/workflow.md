@@ -1,0 +1,120 @@
+# Workflow
+
+`klepkg` is driven from a bundle root through the checked-in `./klepkgw`
+wrapper, or by invoking the `klepkg` binary directly (`--root <dir>` selects a
+bundle root).
+
+```sh
+./klepkgw klepkg:init [--update]
+./klepkgw klepkg:configure [--defaults | --answers <file>]
+./klepkgw klepkg:check
+./klepkgw klepkg:generate
+./klepkgw bundle:build [PACKAGE=<name>] [TARGET=<platform>] [BUILD_ENVIRONMENT=<name>]
+./klepkgw bundle:clean
+```
+
+`klepkg:*` commands are generic pass-throughs to the tool CLI. `bundle:*`
+commands never acquire or require `klepkg`.
+
+## Host prerequisites
+
+Tool acquisition and validation require:
+
+- a POSIX shell;
+- coreutils;
+- `sha256sum`;
+- `curl` or `wget`.
+
+Running `bundle:build` additionally requires:
+
+- GNU Make;
+- local Podman with `--build-context` and `--output`;
+- coreutils (including `sha256sum`).
+
+No host archive tools are required; packages that need archives create them
+inside their Containerfile. The host does not need Git, a YAML runtime, or a
+preinstalled `klepkg`. Repository materialization uses pure-Go go-git v6 and
+supports SHA-1 and SHA-256 repositories.
+
+## Lifecycle
+
+1. `./klepkgw klepkg:init` lazily acquires `.tool/klepkg` if needed and runs
+   `klepkg init`, which materializes the declared repositories under
+   `.packages/` and writes `repositories.lock`.
+2. `./klepkgw klepkg:configure` runs `klepkg configure` directly on the host. It
+   reads package `ARG.yaml` definitions, updates non-secret values in
+   `bundle-config.yaml`, and writes `.bundle/config.secrets` when secret values
+   are provided. Initialization does not create configuration automatically.
+3. `./klepkgw klepkg:check` validates the bundle offline on the host with no
+   Podman, writes, or validation-time network access.
+4. `./klepkgw klepkg:generate` runs the same validation and writes
+   `generated/Makefile` and `generated/klepkg-build.sh` atomically. A failed
+   generation leaves the previous Makefile untouched.
+5. `./klepkgw bundle:build [PACKAGE=<name>] [TARGET=<platform>] [BUILD_ENVIRONMENT=<name>]`
+   invokes the generated Makefile and its helper, which use local Podman.
+   `TARGET` defaults to the explicit default artifact platform from
+   `bundle.yaml`; `TARGET=all` builds all derived artifact platforms. Omitting
+   `PACKAGE` builds all compatible packages for `TARGET`. Each package/target
+   selects the unique allowed host-native build environment from its
+   repository/package allowlist; `BUILD_ENVIRONMENT=<name>` overrides it when
+   allowed. Mixed environments can build in one invocation.
+6. `./klepkgw bundle:clean` removes `build/`, `out/`, and `generated/`.
+
+`check` and `generate` share one loader and resolver. `check` is read-only;
+`generate` validates and renders the same resolved plan. Both are offline and
+Podman-free once the tool is installed.
+
+Any `klepkg:*` command may download the tool when `.tool/klepkg` is missing or
+does not match `klepkgw.conf`. Once installed and verified, later `klepkg:`
+commands reuse it without network access. Only wrapper tool acquisition and
+`klepkg init` repository materialization may use network access.
+
+## Execution model
+
+All `klepkg` commands run directly on the host; there is no bootstrap container,
+runner script, or root Makefile. `./klepkgw` is a thin POSIX-shell entry point
+that dispatches `klepkg:*` pass-through commands or `bundle:*` actions.
+`bundle:build` delegates to `generated/Makefile` and its generated
+`klepkg-build.sh` helper, which invoke local Podman for each build node.
+
+A user who distrusts host execution can run the entire workflow inside their
+own development container. Builds still require Podman, so that container must
+provide it; nested Podman is not part of the default design.
+
+## Updating repositories
+
+Repository revisions are locked in `repositories.lock`. A successful
+`./klepkgw klepkg:init` creates this file; commit it. Later runs honor the locked
+commit and do not follow moved refs. Refresh the lock explicitly with:
+
+```sh
+./klepkgw klepkg:init --update
+```
+
+`bundle.yaml` is not environment-overridable. For a fully offline development
+run of `./klepkgw klepkg:init`, point the `repositories` section at a local git
+checkout with a `file://` URL (for example
+`url: file:///absolute/path/to/kle-oss-packages`); go-git serves `file://`
+repositories without a Git CLI. Keep such local-only changes out of commits.
+
+If `bundle.yaml` selects packages or targets that are not present in the locked
+commit, `check` fails with a missing package error. Run
+`./klepkgw klepkg:init --update` to advance the lock, or pin a commit that
+contains the selected packages.
+
+The committed repository configuration does not include `repositories.lock`
+until initialization has succeeded. `check` and `generate` require the lock and
+materialized repository, so run `init` first and commit the resulting
+`repositories.lock`.
+
+## Recovery and cleanup
+
+- Re-download the tool: remove `.tool/klepkg` and run any `./klepkgw klepkg:*`
+  command, such as `./klepkgw klepkg:init`.
+- Re-materialize repositories: remove `.packages/` and run
+  `./klepkgw klepkg:init`.
+- Reset configuration answers: edit or remove `bundle-config.yaml` and
+  `.bundle/config.secrets`, then run `./klepkgw klepkg:configure`.
+- Remove build outputs: `./klepkgw bundle:clean`.
+- After changing package definitions, rerun `./klepkgw klepkg:check`,
+  `./klepkgw klepkg:generate`, and the relevant `./klepkgw bundle:build`.

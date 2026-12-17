@@ -1,0 +1,491 @@
+# Packaging system — design details
+
+Status: **design baseline**. This document records the design direction; the initial implementation is summarized in §17.
+
+## 1. Purpose
+
+The project is a container-native system for building and packing arbitrary artifacts:
+
+- applications and command-line tools;
+- libraries, headers, and other development files;
+- source archives;
+- data directories;
+- any other file or directory tree a package wants to publish.
+
+Podman is the container engine. Package definitions are independent of Arch's PKGBUILD and Debian's packaging format.
+
+The system has two distinct goals:
+
+1. Run builds in multiple Linux distribution environments.
+2. Produce named artifacts — byte-identical files produced by the package recipe, plus associated metadata; packages that need an archive create it inside their Containerfile.
+
+Building in several distributions does **not** imply that the resulting binaries are portable across those distributions. Runtime portability remains the package's responsibility and may require static linking, bundled libraries, or target-specific runtime dependencies.
+
+## 2. Initial non-goals
+
+The first version is not intended to:
+
+- replace `apt`, `pacman`, or another system package manager;
+- resolve runtime dependencies on a user's machine;
+- guarantee cross-distribution binary compatibility;
+- provide a remote build service or distributed build cache;
+- solve every source-fetching, patching, or bootstrapping problem;
+- define a universal build/development-file convention such as a sysroot for all packages.
+
+These may be added later where useful, but they are not required for the basic model.
+
+## 3. Main components and terminology
+
+### Tool
+
+The maintaining tool is stored separately from package definitions. Its primary responsibilities are to:
+
+- initialize and validate repositories and bundles;
+- read target, package, and ARG definitions;
+- resolve the build graph;
+- perform integrity checks;
+- generate `generated/Makefile`;
+- optionally produce lock and inspection metadata.
+
+The generated Makefile must be executable with Make, Podman, and ordinary host utilities, without invoking the tool again.
+
+### Package
+
+A package is a build definition. It describes how to build something, not necessarily a single output file.
+
+One package build may produce several named artifacts. For example, one C/C++-oriented package could produce `app`, `app-src`, `libapp`, and `app-dev`.
+
+### Artifact
+
+An artifact is one declared output of a package build. Its source inside the container is a single file produced by the recipe. The tool publishes it byte-identically, without repacking on the host. A package that needs an archive (for example a `.tar.zst` of a rootfs) creates that archive inside its Containerfile. Every artifact is handed to dependents as a file, not as an extracted tree.
+
+Artifact names are scoped by their package. All artifacts from one build share its package revision, target, ARG values, and resolved dependencies.
+
+### Target
+
+A target is an artifact platform in canonical `os/arch[/variant]` form, such as `linux/amd64`, `linux/arm64`, or `darwin/arm64`. There is one target per artifact platform.
+
+The execution platform is separate: a build environment supplies a `build_platform`, `family`, and base image. A target may be produced natively or cross-compiled under any build environment whose package Containerfile selectors support that artifact platform.
+
+### Bundle
+
+A bundle is a product- or project-specific collection of package references, target configuration, and bootstrap pins. Package definitions may live in bundle-local directories or in external Git repositories materialized under an ignored workspace directory; Git submodules are not used. The bundle's package list is the exhaustive selected build set: transitive build dependencies must also be selected, and unselected packages in a repository are ignored.
+
+### Build node
+
+A build node variant is one package built for one target and one build environment. It is the unit of dependency ordering and incremental rebuilds and produces all of that package's declared artifacts for that target.
+
+## 4. Repository and bundle layout
+
+The exact repository layout is still flexible, but the conceptual layout is:
+
+```text
+tool/
+└── ...                         # maintaining tool
+
+packages/
+└── <package>/
+    ├── Containerfile            # explicitly selected build instructions
+    ├── amd64-on-amd64.Containerfile  # optional variant-specific instructions
+    ├── overlay/                # optional additional build context
+    ├── INFO.yaml              # package metadata, outputs, dependencies, builds
+    └── ARG.yaml               # build ARG declarations for the tool
+
+package-bundle/
+├── bundle.yaml                # declarative bundle configuration:
+│                              # selection, build environments, repositories
+├── bundle-config.yaml         # non-secret values, overrides, and wiring
+├── repositories.lock          # resolved repository revisions
+├── klepkgw.conf              # shell-compatible tool version/URL/hash pins
+├── klepkgw                    # stable handwritten host entry point
+├── .tool/klepkg               # ignored downloaded tool
+├── packages/                  # optional bundle-local packages
+├── generated/Makefile         # generated build graph and node invocations
+├── generated/klepkg-build.sh  # generated build helper
+├── .packages/                 # ignored materialized repositories
+├── build/                     # temporary/intermediate build state
+└── out/                       # published artifacts and manifests
+```
+
+The bundle pins the tool version, release URL, and per-architecture hashes in `klepkgw.conf`. There is no bootstrap image or root Makefile; `./klepkgw` lazily downloads the static tool binary to `.tool/klepkg` and runs it directly on the host. `klepkg:*` commands are generic pass-through actions; `bundle:*` actions never acquire the tool.
+
+## 5. Targets and build environments
+
+A target is an artifact platform, and its canonical platform string is its identity. The `targets` map is absent from `bundle.yaml`; available targets are derived from the union of artifact platforms in explicit package `containerfiles` entries that at least one build environment can satisfy. `default_target` must name a derived target.
+
+Build environments are reusable execution-side definitions:
+
+```yaml
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
+    base_image: docker.io/library/debian@sha256:<amd64-digest>
+
+  debian-arm64:
+    build_platform: linux/arm64
+    family: debian
+    base_image: docker.io/library/debian@sha256:<arm64-digest>
+
+  somethingos:
+    build_platform: linux/amd64
+    family: debian
+    base:
+      package: somethingos-base
+      source_environment: debian-seed
+```
+
+Each environment has one of `base_image` or `base`. `base` references the sole image output of a selected bundle-local package built under its named `source_environment`, which must have the same `build_platform`. Environment `family` identifies recipe compatibility; the base image is the build/recipe environment image, and the resulting environment may advertise a different family for recipes built inside it. Image-output packages require their artifact platform to equal the selected build platform, so the same image is also a valid artifact-platform base.
+
+Repository and package selections may declare `environments: [...]`, an unordered allowlist of bundle-local build environment names. A package-level list replaces the repository default; an absent package list inherits the repository list; absence at both levels permits any compatible environment. Unknown names are errors, and a package with no compatible allowed environment is an error. A package used as a `base` image must allow its `source_environment`.
+
+`build_platform` and `artifact_platform` are deliberately separate. A target `linux/arm64` or `darwin/arm64` can be built in a `linux/amd64` build environment by cross-compiling. The local host is not configured: it determines which build environments run natively. The generated build resolves an environment per requested package and artifact target from that package's allowlist: it selects the unique allowed environment matching the host platform. Multiple allowed host-matching environments require explicit `BUILD_ENVIRONMENT=<name>`, and no host-matching allowed environment is an error. `BUILD_ENVIRONMENT` must be allowed for every requested package. Mixed environments can be built in one invocation: independent packages select their own environments, while dependencies use the resolved dependency nodes described below.
+
+The generated build passes `KLEPKG_BUILD_PLATFORM`, `KLEPKG_ARTIFACT_PLATFORM`, and their parsed OS, architecture, and variant values as reserved build arguments. `BASE_IMAGE` is the selected environment's builder base image. Podman is invoked with the selected `build_platform`; stages execute on that platform and recipes derive output compilation from `KLEPKG_ARTIFACT_*`. Package ARGs may not use the reserved `KLEPKG_` prefix.
+
+A Containerfile can use the supplied base image:
+
+```Containerfile
+ARG BASE_IMAGE=docker.io/library/debian:latest
+FROM ${BASE_IMAGE}
+```
+
+The default value is a convenience for manual builds. The tool supplies the environment's authoritative value with `--build-arg BASE_IMAGE=...`.
+
+### Explicit Containerfile selection
+
+A package must explicitly list its `containerfiles`. Each entry names a package-relative `file`, a build `family`, and non-empty `artifact_platforms` and `build_platforms` lists. The entry covers the Cartesian product of those platform lists. Collisions are errors on the full tuple `(family, artifact_platform, build_platform)`, including collisions produced by overlapping lists; different artifact platforms may use different files with the same build platform. There is no common `containerfile` fallback and no root-level `families` or `platforms` compatibility allowlist. Package compatibility is the union of declared selector entries.
+
+### Target- and variant-scoped dependency resolution
+
+Build dependencies resolve within the same artifact target and build platform. Resolution prefers the consumer's exact build environment variant:
+
+```text
+app@linux/arm64@debian-amd64 -> libfoo@linux/arm64@debian-amd64
+app@linux/amd64@debian-amd64 -> libfoo@linux/amd64@debian-amd64
+```
+
+A package dependency in `INFO.yaml` may set `allow_cross_environment: true` (default false). If allowed and no dependency node exists in the consumer's environment, resolution may select the unique allowed, compatible dependency node with the same artifact target and build platform but another environment. No candidate or multiple candidates are errors. Without the opt-in, a missing same-environment dependency is an error; image outputs remain forbidden as ordinary build dependencies.
+
+## 6. Package definition
+
+### `Containerfile`
+
+Contains the build instructions. It may produce any directory layout the package needs. The tool does not require C/C++-specific installation layouts.
+
+### `overlay/`
+
+Contains additional files copied into the build context, such as patches, helper scripts, configuration, or source files.
+
+### `INFO.yaml`
+
+Describes at least:
+
+- package name;
+- package version or revision;
+- output type (`rootfs` by default or `image`);
+- explicit `containerfiles` selectors declaring the file, family, artifact platforms, and build platforms;
+- explicit `outputs` for rootfs packages; image packages may omit `outputs` to use one implicit output named after the package;
+- build dependencies, each optionally allowing cross-environment resolution.
+
+An illustrative multi-output declaration is:
+
+```yaml
+name: app
+version: 1.0.0
+
+outputs:
+  app:
+    path: /out/app
+  app-src:
+    path: /out/app-src
+  libapp:
+    path: /out/libapp
+  app-dev:
+    path: /out/libapp-dev
+```
+
+Each rootfs output path must identify a single file produced by the Containerfile; output `path` and `filename` support reserved `${KLEPKG_BUILD_*}` and `${KLEPKG_ARTIFACT_*}` placeholders expanded per build node. If any declared output is missing or is not a regular file, the package build fails and none of its outputs are published as a successful build. Rootfs packages must declare explicit outputs; only image packages may omit `outputs` to get one implicit OCI image archive.
+
+An output type of `rootfs` (the default) uses the artifact-only export contract: every declared output is a file created by the Containerfile and is published byte-identically. The tool performs no host archiving; recipes that need archives create them inside the Containerfile. This is the mode used by the `pinp` package (§16, item 11).
+
+An output type of `image` declares or implies exactly one `mode: image` output with no path or filename. Its final Containerfile stage is the image rootfs rather than an artifact-only stage; the build is tagged temporarily, saved as an OCI image archive under `out/`, hashed in the manifest, and consumed only as a base image (§16, item 16). Its artifact platform must equal the selected build platform.
+
+Dependencies may select only the artifacts they need:
+
+```yaml
+build_dependencies:
+  - package: app
+    outputs: [libapp, app-dev]
+    version: ">= 1.0"
+    allow_cross_environment: true
+```
+
+The version constraint is illustrative; `allow_cross_environment` is optional and defaults to false. Recipe-level dependencies should remain readable; any exact resolved revision or artifact identity belongs in generated bundle/build metadata rather than being forced into every recipe.
+
+### `ARG.yaml`
+
+Describes build ARGs understood by the tool, including expected names, defaults, and validation. `BASE_IMAGE`, `KLEPKG_BUILD_*`, and `KLEPKG_ARTIFACT_*` are reserved tool-provided values and may not be declared by packages.
+
+Secret values must not be passed as ordinary build ARGs. A secret-mount mechanism can be designed if required.
+
+## 7. Artifact handoff between builds
+
+There is no mandatory sysroot abstraction. A package's published artifact files are its build-time interface.
+
+Dependency packages are exposed through named Podman build contexts. For a dependency reference name `lib`, the generated build passes:
+
+```text
+--build-context deps_lib=out/<target-slug>/<build-environment>/<local-package-name>/
+```
+
+The package Containerfile consumes it with `COPY --from=deps_lib ...` or `RUN --mount=from=deps_lib ...`. Artifacts are delivered as published files at `<artifact>/<filename>`. The tool does not copy or pre-extract dependency trees into a merged host context or into the package's main build context. A recipe that needs the contents of an archive unpacks it explicitly, subject to the package's own tooling.
+
+Bundle-side rename rules make the context alias independent of the resolved local package name: a package keeps referring to the dependency name written in its `INFO.yaml`, while the bundle chooses which local package owns that name.
+
+A package-built target base image is not passed as a `deps_*` build context. Its OCI archive is published by the source node, and consuming nodes load it before invoking Podman and receive `BASE_IMAGE` as the matching local reference; the source node stamp is an implicit prerequisite. Image outputs cannot be selected as ordinary build-dependency artifacts.
+
+This works equally for:
+
+- headers and libraries;
+- pkg-config or CMake metadata;
+- source trees;
+- data files;
+- arbitrary package-specific content.
+
+A package may choose to separate runtime and development outputs, but the tool does not require it to do so.
+
+## 8. Build graph and Makefile generation
+
+The tool expands packages across derived targets and matching build environments and resolves dependencies into a directed acyclic graph. Each node is a `package × target × build environment` variant. Dependencies keep the same artifact target and build platform, preferring the consumer environment and otherwise using an opted-in cross-environment node. Nodes for independent targets and environments remain parallelizable.
+
+The generated Makefile and its generated shell helper should be:
+
+- non-recursive;
+- fully generated and never hand-edited;
+- understandable enough to inspect before execution;
+- based on one node per package/target/build-environment variant;
+- suitable for parallel execution with `make -j`;
+- independent of the tool at execution time.
+
+Each build node has a stamp representing successful completion. All declared artifacts are outputs of that node; artifact-level dependencies must not accidentally turn into independent rebuilds of the same package.
+
+## 9. Build execution contract
+
+Each build node conceptually performs these steps:
+
+1. Create a clean temporary build/export directory.
+2. Use the package's `overlay/` directly as the main Podman build context (or an empty directory when there is no overlay).
+3. Pass each declared dependency package output directory as a named build context (`deps_<dependency-name>`); do not copy or extract it.
+4. Select the explicit Containerfile for `(family, artifact_platform, build_platform)` and pass it with `-f`.
+5. For `rootfs` packages, invoke local `podman build` with the selected environment's base image and build platform, resolved ARGs (including reserved target/build platform values), named contexts, and `--output type=local,dest=...`; the Containerfile's final stage must be artifact-only.
+6. For `image` packages, build with a deterministic temporary tag, save an OCI archive into the staging area, and remove the temporary tag; the final stage is the image rootfs.
+7. Validate that every declared output exists in the exported root or image archive.
+8. Validate that each declared rootfs output is a regular file and copy it byte-identically to its published path, or publish the image archive. The tool performs no archiving on the host.
+9. Calculate artifact hashes and write a build manifest.
+10. Atomically move completed outputs into their final location and update the stamp.
+
+Temporary directories and atomic publication should prevent a failed build from looking successful. A failed build must not leave a valid-looking stamp or partially published output set. Build filesystem layout, cleanup, manifest emission, and output-copy mechanics live in a generated POSIX shell helper; changing a package or its definitions is still reflected in the generated dependency graph and stamp prerequisites.
+
+### Incremental rebuilds
+
+A node should rebuild when its relevant inputs change, including:
+
+- package definition or overlay;
+- selected Containerfile;
+- target platform, build environment configuration, or base image;
+- resolved ARG values;
+- dependency artifacts;
+- tool behavior that affects the build contract.
+
+Independent nodes and independent target branches should remain parallelizable.
+
+## 10. Integrity and build metadata
+
+A build manifest should record, where available:
+
+- package name, version, and revision;
+- artifact target and build environment/platform;
+- selected Containerfile;
+- resolved base image, preferably by digest;
+- resolved ARG values, excluding secrets;
+- dependency identities and artifact hashes;
+- output artifact names and hashes;
+- tool identity/version.
+
+Podman's version may be recorded for diagnostics, but it is not a required pin.
+
+The tool does not normalize archive metadata; packages that publish archives are responsible for archive creation and reproducibility inside their Containerfile. Base images and other external inputs should be pinned when reproducibility matters.
+
+## 11. Bundle responsibilities
+
+The bundle determines:
+
+- which packages participate (an exhaustive selection, including transitive build dependencies);
+- bundle-local package names and dependency rename rules, including repository-wide defaults and package-specific overrides;
+- which targets are enabled;
+- package revisions or source locations;
+- tool acquisition pins (`klepkgw.conf`);
+- bundle-specific configuration and ARG overrides.
+
+A generated lock file may capture exact resolved inputs for verification and reproducible rebuilds. It should complement, not unnecessarily complicate, human-written package recipes.
+
+The structural rules for `bundle.yaml` and package `INFO.yaml` live in embedded draft 2020-12 JSON Schemas, used both for runtime validation by `klepkg check`/`generate` and for editor tooling via `klepkg schema [bundle|info]`. Schema-expressible constraints (unknown fields, required properties, name patterns, enums, local/git repository conditions, output-type shape) have one source of truth; semantic checks that JSON Schema cannot express (duplicates, cross-file references, path safety, value validation) remain in the loader/resolver.
+
+## 12. Configure: environment variables
+
+Packages own the **definitions** of configurable build arguments; `klepkg` owns the dialog and validation. Variable identifiers are package-scoped: `<local-package>/<ARG>`.
+
+### Definitions
+
+Each package's `ARG.yaml` declares its ARGs and may include configuration metadata:
+
+- `prompt` / description;
+- `type` — `string`, `secret`, `bool`, `path`, or `enum`;
+- `default` — a non-secret default; package defaults may reference other ARGs in the same package via `${NAME}`;
+- `required` — whether the dialog must obtain a value;
+- `validate` — a regular expression;
+- `enum` — allowed literal values for `type: enum`;
+- `choices` — ordered `{name, value}` entries for `type: string`; selecting a name resolves to its `value`;
+- `allow_custom` — whether arbitrary strings are accepted alongside named choices (default true; `false` restricts values to choice names/values).
+
+Definitions contain no secret values and are reviewed like other package metadata.
+
+### Bundle values and wiring
+
+`bundle-config.yaml` (repository root, committed) is the single non-secret value file. Its `values` map contains:
+
+- unqualified keys — bundle-local values and derived values (never prompted and not automatically passed to package builds);
+- qualified keys `<local-package>/<ARG>` — package-variable overrides/wiring.
+
+References use `${NAME}` within the current scope (package defaults resolve same-package ARGs; bundle scope resolves bundle-local values) and `${package/ARG}` from bundle scope. References resolve recursively with cycle detection. Explicit `bundle-config.yaml` values override package defaults. Secret-tainted values cannot flow into non-secret values, target fields, build ARGs, generated files, logs, or manifests.
+
+### Dialog
+
+`klepkg configure` is a kickstart-like, ordered prompt sequence over package-declared variables not supplied by expressions. Existing answers become the new defaults, so re-running is idempotent. Non-interactive modes include `--defaults`, `--answers FILE`, and environment-supplied values (`KLEPKG_<LOCAL>__<ARG>` or `KLEPKG_<ARG>`) for CI. Secret input is never echoed, is masked in output, and is excluded from logs.
+
+`configure` is local: no network access, no Podman, no builds. It writes non-default non-secret overrides atomically to `bundle-config.yaml`, preserves bundle-local/derived and `${...}` entries, and rewrites the file deterministically (comments and hand-authored formatting are not preserved; documented in `configuration.md`).
+
+### Storage and secrets
+
+- Non-secret answers are written to committed `bundle-config.yaml` at the bundle root.
+- Secret answers are written separately with restrictive permissions to ignored `.bundle/config.secrets` (mode 0600), or supplied at runtime by an external mechanism.
+- Secrets must never appear in ARG values, generated Makefiles, build manifests, logs, or committed files. Initialization does not consume configured secret values (§16, item 2).
+- `klepkg check` checks that every required variable has a valid resolved value before a build plan is generated.
+
+### Consumption
+
+Resolved non-secret package values are passed to builds as ordinary `--build-arg` values. Secret-typed package ARGs are rejected by `check`/`generate` until a secret-mount mechanism exists, so secrets never become ordinary build ARGs. Target `${...}` fields resolve bundle-local and qualified package values; referencing a secret-tainted value is an error.
+
+## 13. Deferred features
+
+The following are deliberately deferred until the basic model works:
+
+- additional matrix dimensions beyond target;
+- optimized handling of target-independent artifacts such as source archives;
+- remote artifact caches;
+- distributed builds;
+- runtime dependency resolution;
+- automatic package/source update tooling;
+- `init`-time prefetch / locked source cache and hermetic offline builds;
+- machine-readable build plan output from `generate`;
+- arm64 support for the `pinp` package;
+- signatures and trust policy;
+- advanced secret handling;
+- generalized artifact relocation or binary patching.
+
+## 14. Tool end-to-end test fixture
+
+The three-package scenario discussed earlier is suitable as an end-to-end test fixture for the tool, not as a required real bundle:
+
+- `base`: produces `/data/base.txt`;
+- `middle`: consumes `base`, verifies it, and adds `/data/middle.txt`;
+- `app`: consumes `middle`, verifies inherited files, and adds `/data/app.txt`.
+
+Each package can have Debian and Arch Containerfiles. The fixture should verify:
+
+- all target-specific nodes build;
+- bundle-local package renaming and dependency-context aliasing across repositories;
+- family/platform filtering, mixed build-environment selection, cross-environment dependencies, and package-built base images from a source environment;
+- all-packages and `TARGET=all` builds;
+- dependencies receive the selected artifacts;
+- a second `make` invocation does no work;
+- changing a leaf package rebuilds only that package;
+- changing a base package rebuilds its dependent chains;
+- changing one target's Containerfile affects only that target branch;
+- failed builds leave no successful stamp or apparently valid partial output;
+- the generated Makefile runs without invoking the tool.
+
+### Testing philosophy
+
+Prefer **one end-to-end test over ten unit tests**. Do not build a large suite of narrow, duplicative tests; happy-path behaviour is covered by the fixture above. Unit tests are used sparingly and only for **bad behaviour**: invalid schemas, malformed input, cycles, missing outputs, failed generation, bad diagnostics, and other error or failure paths.
+
+## 15. Questions for the tool design
+
+The next design pass should focus on:
+
+1. Exact `bundle.yaml` (including its `targets` and `repositories` sections), `bundle-config.yaml`, `INFO.yaml`, and `ARG.yaml` schemas.
+2. Validation rules and useful error messages.
+3. Target/Containerfile selection and ARG precedence.
+4. Dependency resolution and lock-file format (§16, item 6).
+5. Named build-context layout and dependency artifact delivery.
+6. Makefile structure, stamping, atomic publication, and artifact path conventions (§16, item 7).
+7. Tool CLI boundaries, such as initialization, validation, inspection, and generation (§16, item 1).
+8. ~~Implementation language and runtime dependencies.~~ Settled: Go, with static (`CGO_ENABLED=0`) releases for `linux/amd64` and `linux/arm64`.
+9. Test strategy, including the end-to-end fixture above.
+10. How configured environment values are passed to packages (deferred; §16, item 5; secrets must not become ordinary build ARGs).
+
+## 16. Decisions on open questions
+
+This section is the canonical record for decisions collected from the three repositories' TODO "Open decisions" / "Open questions" lists. Repository TODOs should link here instead of duplicating them. Items marked **deferred** are out of scope for the initial implementation unless explicitly requested.
+
+### Bootstrap and configuration
+
+1. **Host execution and bootstrap.** The checked-in bundle wrapper `./klepkgw` lazily downloads the static `.tool/klepkg` binary (verifying downloads against the pinned SHA-256 in `klepkgw.conf`, unless `KLEPKG_FILE` supplies a local development binary) and invokes `klepkg` directly on the host; `klepkg init` owns repository materialization and lock creation via pure-Go go-git v6 (no Git CLI), supporting SHA-1 and SHA-256 repositories. `klepkg:*` commands are generic pass-through; the wrapper may acquire the tool for any of them, while `bundle:*` commands never do. All `klepkg` commands run directly on the host — there is no bootstrap container, runner script, or default container execution. A user who distrusts host execution can run the entire workflow inside their own development container; builds still require Podman, and nested Podman is not the default design. Only wrapper tool acquisition and `klepkg init` repository materialization may use network access; `configure`, `check`, and `generate` themselves are offline and Podman-free.
+2. **Configuration ordering.** `./klepkgw klepkg:init` does not create, update, or consume configuration. `./klepkgw klepkg:configure` is an explicit step before `klepkg:check` or `klepkg:generate` when configuration values are required.
+3. **Host bootstrap dependencies.** The host provides a POSIX shell, coreutils, `sha256sum`, and `curl` or `wget` for tool acquisition; no bootstrap image or root Makefile is used, and no host Git, YAML runtime, or preinstalled `klepkg` is required. Running `bundle:build` additionally requires GNU Make, Podman, and coreutils (including `sha256sum`). Host archive tools such as `tar` and `zstd` are not required; packages create archives inside their Containerfile. `bundle:clean` requires only a POSIX shell and coreutils.
+4. **Tool acquisition.** The canonical wrapper source lives at `klepkg/wrapper/klepkgw` with tests in `klepkg`; each bundle carries a self-contained checked-in copy and no `klepkg` command installs or updates it. The bundle wrapper lazily downloads the static binary to `.tool/klepkg` (gitignored) and verifies downloads against the pinned per-architecture SHA-256 in `klepkgw.conf` before execution; an existing executable with the matching hash is cached without network access. When `KLEPKG_FILE` is supplied through the environment, the wrapper treats it as a trusted local development source and copies/atomically replaces `.tool/klepkg` on every invocation without SHA-256 verification, architecture checks, or downloader prerequisites; a `KLEPKG_FILE` set only in `klepkgw.conf` is ignored. `klepkgw.conf` is a public shell-compatible file with environment-overridable defaults for `KLEPKG_VERSION`, `KLEPKG_BASE_URL`, `KLEPKG_SHA256_AMD64`, and `KLEPKG_SHA256_ARM64`; `tool_version` is not part of `bundle.yaml`. Release assets are raw per-architecture binaries (plus optional `SHA256SUMS`); there are no runtime archives, bootstrap image, runner protocol, or stage0 script. Signatures and trust policy remain deferred (§13).
+5. **Configured values to packages.** Resolved non-secret package-scoped values are passed as ordinary build ARGs from `ARG.yaml` definitions and `bundle-config.yaml`; secret-valued build ARGs remain unsupported until a secret-mount mechanism exists, and secrets never become ordinary build ARGs.
+
+### Resolution and output
+
+6. **Lock data.** Design during schema work: versioned, deterministic YAML with repository name, source, requested ref, resolved commit, and schema version. Existing locks never follow moved tags; explicit update via `./klepkgw klepkg:init --update`.
+7. **Artifact and manifest paths.** Build paths are `build/<target-slug>/<build-environment>/<local-package>/` and published paths are `out/<target-slug>/<build-environment>/<local-package>/`, with stamps, file/image artifacts, and `manifest.json` recording local identity, artifact/build platform, build environment, and source provenance.
+8. **Machine-readable build plan.** Deferred. Keep one deterministic in-memory resolved plan; add a plan output only if debugging or tests demonstrate a need.
+9. **`PACKAGE`/`TARGET`/`BUILD_ENVIRONMENT` selection.** Targets are canonical artifact platforms derived from explicit package Containerfile selectors. `./klepkgw bundle:build PACKAGE=<name>` uses `default_target`; omitting `PACKAGE` builds all compatible packages for `TARGET`; `TARGET=all` selects all targets. Each requested package/target selects its unique allowed host-native environment, or `BUILD_ENVIRONMENT=<name>` must be allowed explicitly; different packages may use different environments in one invocation. Unknown selections fail explicitly.
+
+### `pinp` package
+
+10. **Source fetch.** Download inside the Containerfile initially; build-time source fetch is allowed. Pin the release URL, version, and hardcoded SHA-256 together in committed package metadata; update all three together. `init`-time prefetch / locked source cache and hermetic offline builds are deferred.
+11. **Output contract.** Publish the upstream `.tar.gz` byte-identically as a raw single-file passthrough artifact, not wrapped in `.tar.zst`. Dependents selecting such an artifact receive a file, not an extracted tree.
+12. **Architecture.** The `pinp` package supports `linux/amd64` and `linux/arm64` by downloading the upstream `pinp-linux-amd64.tar.gz` or `pinp-linux-aarch64.tar.gz` asset according to `KLEPKG_ARTIFACT_ARCH`, with separate pinned SHA-256 ARGs. The published filename uses the canonical `arm64` architecture name via output placeholders; unsupported targets must fail explicitly rather than silently substituting another architecture.
+
+
+### Naming, contexts, and generated build mechanics
+
+13. **Bundle-local package names.** Bundle package selections are nested under their repositories. `local_name` optionally renames a selected package; local names must be unique across the bundle. `rename_dependencies` maps a dependency name written in a package `INFO.yaml` to a final local package name, one step with no chaining. Package-level rules override repository-level rules (including identity rules that opt out); package `INFO.yaml` dependencies contain package names only, with no repository references. The Containerfile dependency alias remains based on the dependency name written in `INFO.yaml`, so bundle renames are transparent to package recipes.
+14. **Dependency contexts and artifact-only output.** Package `overlay/` is the main build context (no copy), Containerfiles are passed with `-f`, and dependency package outputs are named build contexts rooted at `out/<target-slug>/<build-environment>/<local-package>/` under aliases `deps_<dependency-name>`. Dependents receive published artifact files rather than extracted trees. For `output_type: rootfs` packages final Containerfile stages must be artifact-only; builds use local Podman `--output type=local,dest=...` (remote Podman not supported) and no image tags, `podman create`, or `podman cp`. Image outputs are the explicit exception per §16 item 16. The generated Makefile holds the resolved graph and per-node invocation; a generated POSIX shell helper implements cleanup, export validation, output copying, manifests, and atomic publication. It performs no host archiving.
+
+15. **Bundle and package schemas.** `bundle.yaml` and package `INFO.yaml` structural validation are driven by embedded draft 2020-12 JSON Schemas; `klepkg schema [bundle|info]` prints those exact bytes. Non-expressible semantic rules remain in the loader/resolver, while all schema-expressible constraints are enforced through the same schema rather than duplicated in Go.
+16. **Package output types, target compatibility, and environment selection.** Package `INFO.yaml` declares `output_type: rootfs` (default) or `image`. Rootfs packages keep the artifact-only `--output type=local` contract and require explicit single-file outputs produced by the Containerfile; output paths/filenames expand reserved target variables per node. Only image packages may omit `outputs`, yielding one implicit artifact named after the package. Image packages have exactly one image output (explicit or implicit), require artifact platform equal to build platform, save an OCI archive, and record tag/hash. A build environment may use `base` to reference a selected package's sole image output built under its `source_environment` with the same build platform. Targets are derived artifact platforms; explicit package `containerfiles` entries define family/artifact/build platform support with tuple-collision validation. Repository and package selections may restrict allowed environments as unordered lists, with package lists replacing repository defaults. The generated build selects environments per package and artifact target for the host platform, allowing mixed-environment builds; explicit `BUILD_ENVIRONMENT` must be allowed. Dependencies prefer the same environment and may resolve in another allowed environment only when the dependency declaration sets `allow_cross_environment: true`, preserving artifact target and build platform. Incompatible package/target/env variants are skipped where unrestricted or rejected when disallowed, incompatible dependencies are errors, and a package realizable by no allowed environment is an error.
+
+## 17. Implementation reference
+
+The initial implementation uses:
+
+- Go with `gopkg.in/yaml.v3` strict decoding (`KnownFields`, single document), an embedded draft 2020-12 JSON Schema for `bundle.yaml`, and a pure-Go JSON Schema validator;
+- Go unit tests plus a black-box Python 3.13 + uv + pytest + Ruff end-to-end suite driving the compiled CLI;
+- CLI commands `init`, `configure`, `check`, `generate`, and `schema [bundle|info]`, with `--root` where applicable;
+- package source identity `repository:source-package` in bundle selections; bundles assign unique local package names with optional `local_name` and repository/package `rename_dependencies` rules; package `INFO.yaml` dependencies use package names only (no repository qualification);
+- build paths `build/<target-slug>/<build-environment>/<local-package>/` and published paths `out/<target-slug>/<build-environment>/<local-package>/`;
+- output `path`/`filename` fields expand reserved `${KLEPKG_BUILD_*}` and `${KLEPKG_ARTIFACT_*}` placeholders per build node; expanded paths and filenames are revalidated;
+- one stamp per local package/target/build-environment node at `build/<target-slug>/<build-environment>/<local-package>/.stamp`;
+- file artifact `out/<target-slug>/<build-environment>/<local-package>/<artifact>/<filename>` (recipe-produced bytes copied unchanged), image artifact `out/<target-slug>/<build-environment>/<local-package>/<artifact>.oci.tar`, and `manifest.json` with local, platform/environment, and source provenance;
+- dependency packages exposed as named Podman build contexts `deps_<dependency-name>=out/<target-slug>/<build-environment>/<local-package>/`; published artifact files are consumed directly without host extraction;
+- artifact-only final Containerfile stages for `output_type: rootfs` packages built with local Podman `--output type=local,dest=...`, using the package overlay directly as main context and `-f` for the Containerfile;
+- package `INFO.yaml` JSON Schema with required explicit `containerfiles` selectors, derived artifact targets, explicit single-file rootfs outputs with reserved target-variable placeholders, and `output_type: image` archives consumed through package-built base images;
+- generated `generated/Makefile` plus `generated/klepkg-build.sh`: the Makefile exposes variant stamp targets, `all`, and `build` (`PACKAGE`, `TARGET`, optional `BUILD_ENVIRONMENT`) with resolved node invocations and per-package/target environment selection; the helper selects each node's unique allowed host-native environment or validates the explicit override, injects reserved build/artifact platform ARGs, and performs cleanup, export validation, output copying, image save/load, manifest generation, and atomic publication;
+- a stable bundle wrapper (`klepkgw bundle:build`) that invokes the generated Makefile;
+- a bundle `klepkgw` wrapper whose canonical source is `klepkg/wrapper/klepkgw` and whose tests live in `klepkg`; it lazily downloads `.tool/klepkg`, verifies downloads using pins in `klepkgw.conf`, re-copies environment-supplied `KLEPKG_FILE` development binaries without hash checks, and runs any `klepkg:*` command, with all `klepkg` commands executed directly on the host (repository materialization uses pure-Go go-git v6 with SHA-1/SHA-256 support).
+
+Generated builds require local Podman supporting `--build-context` and `--output`, `sha256sum`, and normal coreutils on the host in addition to Make. Host archive tools are not required; packages create archives inside their Containerfile.

@@ -1,13 +1,13 @@
 # klepkg TODO
 
-Status: initial implementation complete, including bundle-local package naming, artifact-only rootfs builds, image outputs, package-built base images, cross-compiled artifact targets with reusable build environments, package/repository environment allowlists, cross-environment dependency opt-in, mixed-environment generation, explicit Containerfile selectors, explicit single-file rootfs outputs with reserved target-variable placeholders, recipe-created archives, all-packages builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `../DETAILS.md` §16; implementation details are summarized in §17.
+Status: initial implementation complete, including bundle-local package naming, artifact-only rootfs builds, image outputs, package-built base images, cross-compiled artifact targets with reusable build environments, package/repository environment allowlists, cross-environment dependency opt-in, mixed-environment generation, explicit Containerfile selectors, explicit single-file rootfs outputs with reserved target-variable placeholders, recipe-created archives, all-packages builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `docs/design.md` §16; implementation details are summarized in §17.
 
 Settled decisions:
 
 - Implementation language is **Go**, released as a static binary (`CGO_ENABLED=0`) for `linux/amd64` and `linux/arm64`.
 - The tool is distributed as an architecture-specific static binary verified by SHA-256; see `../kle-oss-bundle/TODO.md` for the bootstrap contract.
 - CLI surface: `init`, `configure`, `check`, `generate`, `schema [bundle|info]` (`--version` and `--help` included).
-- Shared decisions and deferrals collected from the three TODOs are recorded in `../DETAILS.md` §16; this file lists tool-specific tasks only.
+- Shared decisions and deferrals collected from the three TODOs are recorded in `docs/design.md` §16; this file lists tool-specific tasks only.
 
 ## Go conventions (mandatory)
 
@@ -66,28 +66,28 @@ Settled decisions:
 ## Wrapper
 
 - [x] Provide the canonical wrapper source at `wrapper/klepkgw`; bundles carry a self-contained copy and shell-compatible `klepkgw.conf`. No `klepkg` command installs or updates the wrapper.
-- [x] Dispatch generic `klepkg:*` pass-through commands with lazy acquisition of `.tool/klepkg`; prefer `curl`, fall back to `wget`, verify remote assets against pinned SHA-256 before execution, install atomically, and re-copy environment-supplied `file://` development assets without checksum verification.
+- [x] Dispatch generic `klepkg:*` pass-through commands with lazy acquisition of `.tool/klepkg`; prefer `curl`, fall back to `wget`, verify downloads against pinned SHA-256 before execution, install atomically, and re-copy environment-supplied `KLEPKG_FILE` development binaries without checksum verification; a `KLEPKG_FILE` set only in `klepkgw.conf` is ignored.
 - [x] Dispatch `bundle:build` through `generated/Makefile` and `bundle:clean` directly, without acquiring or requiring the tool.
 - [x] Add wrapper tests in `test/e2e/test_klepkgw.py`; keep no wrapper test files in bundles.
 
 ## Configure
 
-Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<ARG>`); `bundle-config.yaml` stores committed non-secret values, wiring, and `${...}` references; see `../DETAILS.md` section 12.
+Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<ARG>`); `bundle-config.yaml` stores committed non-secret values, wiring, and `${...}` references; see `docs/design.md` section 12.
 
 - [x] Extend package `ARG.yaml` definitions with `prompt`, `type` (`string`, `secret`, `bool`, `path`, `enum`), `default`, `required`, `validate`, `enum`, named `choices`, and `allow_custom`.
 - [x] Implement `klepkg configure` as an ordered, kickstart-like prompt sequence with defaults from existing answers.
 - [x] Support `--defaults`, `--answers FILE`, and environment-supplied non-interactive/CI input.
 - [x] Validate types, required values, enums, regexes, and paths; errors identify the variable and file.
 - [x] Never echo or log secret values; mask them in any output.
-- [x] Write resolved non-secret overrides atomically to committed root `bundle-config.yaml`; preserve bundle-local/derived and `${...}` wiring entries (rewrites drop comments/formatting, documented in README).
+- [x] Write resolved non-secret overrides atomically to committed root `bundle-config.yaml`; preserve bundle-local/derived and `${...}` wiring entries (rewrites drop comments/formatting, documented in `docs/configuration.md`).
 - [x] Write secrets separately with restrictive permissions; never place them in generated Makefiles, manifests, ARG values, logs, or committed files.
 - [x] Make re-runs idempotent; have `check` verify that every required variable has a valid resolved value.
 - [x] Keep `configure` local: no network, no Podman, no builds.
-- [x] Resolve package-scoped values and pass non-secret values as build ARGs; reject secret-typed build ARGs until a secret-mount mechanism exists (`../DETAILS.md` §16, item 5).
+- [x] Resolve package-scoped values and pass non-secret values as build ARGs; reject secret-typed build ARGs until a secret-mount mechanism exists (`docs/design.md` §16, item 5).
 
 ## Makefile generation
 
-- [x] Define deterministic, target/package-scoped build, artifact, stamp, and manifest path conventions, including an explicit raw/passthrough case (`../DETAILS.md` §16, item 7).
+- [x] Define deterministic, target/package-scoped build, artifact, stamp, and manifest path conventions, including an explicit raw/passthrough case (`docs/design.md` §16, item 7).
 - [x] Generate one build node per package/target/variant, with one stamp per node; all outputs belong to that node.
 - [x] Pass dependency package outputs as named Podman build contexts `deps_<dependency-name>=out/<target>/<local-package>/`; dependents consume published artifact files directly without host staging or extraction (§7, §16, items 11, 13-14).
 - [x] Generate compact per-node Makefile invocations and a deterministic generated shell helper; rootfs builds use artifact-only final Containerfile stages with local Podman `--build-context`, `--output type=local,dest=...`, `--build-arg BASE_IMAGE=...`, and target platform; image builds publish an OCI archive and consuming nodes load it for `BASE_IMAGE`.
@@ -117,9 +117,9 @@ Testing philosophy (pinned):
 
 ## Documentation
 
-- [x] Update `klepkg/README.md` with purpose, CLI, schemas, and development commands.
+- [x] Update `klepkg/README.md` and `klepkg/docs/` with purpose, CLI, workflow, format, configuration, wrapper, and development documentation.
 - [x] Document release/versioning and static-build commands.
 
 ## Open decisions
 
-None. Shared decisions and deferrals are recorded in `../DETAILS.md` §16; tool-specific implementation tasks above still stand.
+None. Shared decisions and deferrals are recorded in `docs/design.md` §16; tool-specific implementation tasks above still stand.
