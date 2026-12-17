@@ -13,6 +13,9 @@ func validInfo() string {
 	return `schema: 1
 name: app
 version: "1.0.0"
+build_dependencies:
+  - package: lib
+    allow_cross_environment: true
 containerfiles:
   - file: Containerfile
     family: debian
@@ -126,6 +129,11 @@ containerfiles:
     build_platforms: [linux/amd64]
 `,
 			want: []string{"INFO.yaml", "outputs", "maxProperties"},
+		},
+		{
+			name: "wrong cross environment flag type",
+			body: strings.Replace(validInfo(), "allow_cross_environment: true", "allow_cross_environment: yes", 1),
+			want: []string{"allow_cross_environment"},
 		},
 		{
 			name: "missing explicit containerfiles",

@@ -52,7 +52,20 @@ need_tmp() {
 }
 
 select_environment() {
+	[ "$#" -ge 1 ] || die "select-environment requires an explicit environment argument"
+	requested=$1
+	shift
 	[ "$#" -gt 0 ] || die "select-environment requires at least one environment"
+	if [ -n "$requested" ]; then
+		for spec in "$@"; do
+			env_name=${spec%%=*}
+			if [ "$env_name" = "$requested" ]; then
+				printf '%s\n' "$requested"
+				return 0
+			fi
+		done
+		die "build environment $requested is not allowed for this package/target"
+	fi
 	uname_s=$(uname -s)
 	case "$uname_s" in
 		Linux) host_os=linux ;;
@@ -77,10 +90,10 @@ select_environment() {
 		fi
 	done
 	if [ "$match_count" -eq 0 ]; then
-		die "no build environment matches host platform $host_platform; set BUILD_ENVIRONMENT explicitly"
+		die "no allowed build environment matches host platform $host_platform; set BUILD_ENVIRONMENT explicitly"
 	fi
 	if [ "$match_count" -gt 1 ]; then
-		die "multiple build environments match host platform $host_platform; set BUILD_ENVIRONMENT explicitly"
+		die "multiple allowed build environments match host platform $host_platform; set BUILD_ENVIRONMENT explicitly"
 	fi
 	printf '%s\n' "$match"
 }

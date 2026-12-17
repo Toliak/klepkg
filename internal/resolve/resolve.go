@@ -22,6 +22,7 @@ type resolver struct {
 	args        map[packageRef]*model.ArgFile
 	dirs        map[packageRef]string
 	config      *loader.ResolvedConfiguration
+	allowedEnvs map[packageRef]map[string]bool
 }
 
 // LoadPlan loads a bundle from root and returns a fully resolved build plan.
@@ -51,6 +52,9 @@ func (r *resolver) build() (*model.Plan, error) {
 	}
 	envs, envOrder, err := r.validateBuildEnvironments()
 	if err != nil {
+		return nil, err
+	}
+	if err := r.validatePackageEnvironments(envs); err != nil {
 		return nil, err
 	}
 	targets, err := r.deriveTargets(envs, envOrder)
@@ -199,10 +203,9 @@ func (r *resolver) validateBuildEnvironments() (map[string]model.BuildEnvironmen
 			}
 			base := env.Base.Value()
 			base.Package = strings.TrimSpace(base.Package)
-			base.Output = strings.TrimSpace(base.Output)
-			base.BuildEnvironment = strings.TrimSpace(base.BuildEnvironment)
-			if !loader.ValidName(base.Package) || !loader.ValidName(base.Output) || !loader.ValidName(base.BuildEnvironment) {
-				return nil, nil, fmt.Errorf("%s: build environment %q base has an invalid package, output, or build_environment", bundlePath, name)
+			base.SourceEnvironment = strings.TrimSpace(base.SourceEnvironment)
+			if !loader.ValidName(base.Package) || !loader.ValidName(base.SourceEnvironment) {
+				return nil, nil, fmt.Errorf("%s: build environment %q base has an invalid package or source_environment", bundlePath, name)
 			}
 			env.Base = optional.Some(base)
 			env.BaseImage = ""
@@ -223,6 +226,44 @@ func (r *resolver) validateBuildEnvironments() (map[string]model.BuildEnvironmen
 	return envs, order, nil
 }
 
+func (r *resolver) validatePackageEnvironments(envs map[string]model.BuildEnvironment) error {
+	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
+	r.allowedEnvs = make(map[packageRef]map[string]bool, len(r.packageRefs))
+	for _, ref := range r.packageRefs {
+		repo := r.bundle.Config.Repositories[ref.Repository]
+		entry := r.entries[ref]
+		var list []string
+		if entry.Environments != nil {
+			list = entry.Environments
+		} else if repo.Environments != nil {
+			list = repo.Environments
+		}
+		if list == nil {
+			continue
+		}
+		allowed := make(map[string]bool, len(list))
+		for i, name := range list {
+			if !loader.ValidName(name) {
+				return fmt.Errorf("%s: package %q environment %d has invalid name %q", bundlePath, ref.String(), i+1, name)
+			}
+			if _, ok := envs[name]; !ok {
+				return fmt.Errorf("%s: package %q environment %q is not defined in build_environments", bundlePath, ref.String(), name)
+			}
+			if allowed[name] {
+				return fmt.Errorf("%s: package %q lists environment %q more than once", bundlePath, ref.String(), name)
+			}
+			allowed[name] = true
+		}
+		r.allowedEnvs[ref] = allowed
+	}
+	return nil
+}
+
+func (r *resolver) environmentAllowed(ref packageRef, name string) bool {
+	allowed := r.allowedEnvs[ref]
+	return allowed == nil || allowed[name]
+}
+
 func (r *resolver) deriveTargets(envs map[string]model.BuildEnvironment, envOrder []string) ([]string, error) {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
 	targetSet := map[string]bool{}
@@ -230,6 +271,9 @@ func (r *resolver) deriveTargets(envs map[string]model.BuildEnvironment, envOrde
 	for _, ref := range r.packageRefs {
 		info := r.infos[ref]
 		for _, envName := range envOrder {
+			if !r.environmentAllowed(ref, envName) {
+				continue
+			}
 			env := envs[envName]
 			for _, selector := range info.Containerfiles {
 				if selector.Family != env.Family {
@@ -252,6 +296,9 @@ func (r *resolver) deriveTargets(envs map[string]model.BuildEnvironment, envOrde
 	sort.Strings(targets)
 	for _, ref := range r.packageRefs {
 		if !matchedPackage[ref] {
+			if r.allowedEnvs[ref] != nil {
+				return nil, fmt.Errorf("%s: package %q is not compatible with any allowed build environment", bundlePath, ref.String())
+			}
 			return nil, fmt.Errorf("%s: package %q is not compatible with any enabled build environment", bundlePath, ref.String())
 		}
 	}
@@ -283,35 +330,37 @@ func (r *resolver) validateBaseEnvironments(envs map[string]model.BuildEnvironme
 			continue
 		}
 		base := env.Base.Value()
-		seed, ok := envs[base.BuildEnvironment]
+		seed, ok := envs[base.SourceEnvironment]
 		if !ok {
-			return fmt.Errorf("%s: build environment %q base: build environment %q is not defined", bundlePath, name, base.BuildEnvironment)
+			return fmt.Errorf("%s: build environment %q base: source environment %q is not defined", bundlePath, name, base.SourceEnvironment)
 		}
 		if seed.BuildPlatform != env.BuildPlatform {
 			return fmt.Errorf(
-				"%s: build environment %q base: seed environment %q has build_platform %q, want %q",
-				bundlePath, name, base.BuildEnvironment, seed.BuildPlatform, env.BuildPlatform,
+				"%s: build environment %q base: source environment %q has build_platform %q, want %q",
+				bundlePath, name, base.SourceEnvironment, seed.BuildPlatform, env.BuildPlatform,
 			)
 		}
 		ref, ok := r.byLocal[base.Package]
 		if !ok {
 			return fmt.Errorf("%s: build environment %q base: package %q is not selected", bundlePath, name, base.Package)
 		}
+		if !r.environmentAllowed(ref, base.SourceEnvironment) {
+			return fmt.Errorf(
+				"%s: build environment %q base: package %q is not allowed in source environment %q",
+				bundlePath, name, ref.String(), base.SourceEnvironment,
+			)
+		}
 		info := r.infos[ref]
 		if info.OutputType != model.OutputTypeImage {
 			return fmt.Errorf("%s: build environment %q base: package %q must have output_type %q", bundlePath, name, ref.String(), model.OutputTypeImage)
 		}
-		out, ok := info.Outputs[base.Output]
-		if !ok {
-			return fmt.Errorf("%s: build environment %q base: package %q has no output %q", bundlePath, name, ref.String(), base.Output)
-		}
-		if out.Mode != model.OutputModeImage {
-			return fmt.Errorf("%s: build environment %q base: package %q output %q must have mode %q", bundlePath, name, ref.String(), base.Output, model.OutputModeImage)
+		if _, err := soleImageOutput(info); err != nil {
+			return fmt.Errorf("%s: build environment %q base: package %q: %w", bundlePath, name, ref.String(), err)
 		}
 		if _, ok := loader.MatchContainerfile(info, seed.Family, seed.BuildPlatform, seed.BuildPlatform); !ok {
 			return fmt.Errorf(
-				"%s: build environment %q base: package %q is not compatible with seed build environment %q",
-				bundlePath, name, ref.String(), base.BuildEnvironment,
+				"%s: build environment %q base: package %q is not compatible with source build environment %q",
+				bundlePath, name, ref.String(), base.SourceEnvironment,
 			)
 		}
 	}
@@ -326,7 +375,7 @@ func (r *resolver) validateBaseEnvironments(envs map[string]model.BuildEnvironme
 		}
 		state[name] = 1
 		if envs[name].Base.IsPresent() {
-			if err := visit(envs[name].Base.Value().BuildEnvironment); err != nil {
+			if err := visit(envs[name].Base.Value().SourceEnvironment); err != nil {
 				return err
 			}
 		}
@@ -341,6 +390,22 @@ func (r *resolver) validateBaseEnvironments(envs map[string]model.BuildEnvironme
 	return nil
 }
 
+func soleImageOutput(info *model.PackageInfo) (string, error) {
+	if info.OutputType != model.OutputTypeImage {
+		return "", fmt.Errorf("output_type must be %q", model.OutputTypeImage)
+	}
+	if len(info.Outputs) != 1 {
+		return "", fmt.Errorf("expected exactly one image output, found %d", len(info.Outputs))
+	}
+	for name, out := range info.Outputs {
+		if out.Mode != model.OutputModeImage {
+			return "", fmt.Errorf("output %q must have mode %q", name, model.OutputModeImage)
+		}
+		return name, nil
+	}
+	return "", fmt.Errorf("image output is missing")
+}
+
 func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, targets []string) (map[string]*model.Node, error) {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
 	nodes := map[string]*model.Node{}
@@ -348,6 +413,9 @@ func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, 
 		for _, envName := range envOrder {
 			env := envs[envName]
 			for _, ref := range r.packageRefs {
+				if !r.environmentAllowed(ref, envName) {
+					continue
+				}
 				info := r.infos[ref]
 				containerfile, err := loader.SelectContainerfile(r.dirs[ref], info, env.Family, target, env.BuildPlatform)
 				if err != nil {
@@ -400,14 +468,18 @@ func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, 
 				if env.Base.IsPresent() {
 					base := env.Base.Value()
 					baseRef := r.byLocal[base.Package]
-					seedEnv := envs[base.BuildEnvironment]
+					seedEnv := envs[base.SourceEnvironment]
 					seedTarget := seedEnv.BuildPlatform
+					outputName, err := soleImageOutput(r.infos[baseRef])
+					if err != nil {
+						return nil, fmt.Errorf("%s: build environment %q base: package %q: %w", bundlePath, envName, baseRef.String(), err)
+					}
 					node.BaseImageSource = optional.Some(model.BaseImageSource{
-						NodeID:     model.NodeID(baseRef.Repository, baseRef.Package, seedTarget, base.BuildEnvironment),
+						NodeID:     model.NodeID(baseRef.Repository, baseRef.Package, seedTarget, base.SourceEnvironment),
 						Repository: baseRef.Repository,
 						Package:    baseRef.Package,
 						LocalName:  r.localNames[baseRef],
-						Artifact:   base.Output,
+						Artifact:   outputName,
 					})
 					delete(args, "BASE_IMAGE")
 					node.Args = args
@@ -455,17 +527,11 @@ func (r *resolver) resolveDependencies(nodes map[string]*model.Node) error {
 				return fmt.Errorf("%s: package %q for target %q build environment %q: %w", bundlePath, ref.String(), node.Target, node.BuildEnvironment, err)
 			}
 			depInfo := r.infos[depRef]
-			if _, ok := loader.MatchContainerfile(depInfo, node.Family, node.Target, node.BuildPlatform); !ok {
-				return fmt.Errorf(
-					"%s: package %q for target %q build environment %q: dependency %q is not compatible with target %q and build environment %q",
-					bundlePath, ref.String(), node.Target, node.BuildEnvironment, depRef.String(), node.Target, node.BuildEnvironment,
-				)
+			depNode, err := r.selectDependencyNode(nodes, node, depRef, dep.AllowCrossEnvironment)
+			if err != nil {
+				return fmt.Errorf("%s: package %q for target %q build environment %q: %w", bundlePath, ref.String(), node.Target, node.BuildEnvironment, err)
 			}
-			depNodeID := model.NodeID(depRef.Repository, depRef.Package, node.Target, node.BuildEnvironment)
-			depNode := nodes[depNodeID]
-			if depNode == nil {
-				return fmt.Errorf("%s: package %q for target %q build environment %q: dependency %q is not built for target %q and build environment %q", bundlePath, ref.String(), node.Target, node.BuildEnvironment, depRef.String(), node.Target, node.BuildEnvironment)
-			}
+			depNodeID := depNode.ID
 			selected, err := selectOutputs(dep.Outputs, depInfo.Outputs)
 			if err != nil {
 				return fmt.Errorf("%s: package %q for target %q build environment %q: dependency %q: %w", bundlePath, ref.String(), node.Target, node.BuildEnvironment, depRef.String(), err)
@@ -499,6 +565,53 @@ func (r *resolver) resolveDependencies(nodes map[string]*model.Node) error {
 		node.Dependencies = refs
 	}
 	return nil
+}
+
+func (r *resolver) selectDependencyNode(nodes map[string]*model.Node, consumer *model.Node, depRef packageRef, allowCross bool) (*model.Node, error) {
+	sameID := model.NodeID(depRef.Repository, depRef.Package, consumer.Target, consumer.BuildEnvironment)
+	if depNode := nodes[sameID]; depNode != nil {
+		return depNode, nil
+	}
+	if !allowCross {
+		return nil, fmt.Errorf(
+			"dependency %q is not compatible with target %q and build environment %q; set allow_cross_environment to permit another build environment",
+			depRef.String(), consumer.Target, consumer.BuildEnvironment,
+		)
+	}
+	candidates := make([]*model.Node, 0, 1)
+	for _, depNode := range nodes {
+		if depNode.Repository != depRef.Repository || depNode.Package != depRef.Package {
+			continue
+		}
+		if depNode.Target != consumer.Target || depNode.BuildPlatform != consumer.BuildPlatform {
+			continue
+		}
+		if depNode.BuildEnvironment == consumer.BuildEnvironment {
+			continue
+		}
+		candidates = append(candidates, depNode)
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		return candidates[i].BuildEnvironment < candidates[j].BuildEnvironment
+	})
+	switch len(candidates) {
+	case 0:
+		return nil, fmt.Errorf(
+			"dependency %q has no allowed build environment compatible with target %q and build platform %q",
+			depRef.String(), consumer.Target, consumer.BuildPlatform,
+		)
+	case 1:
+		return candidates[0], nil
+	default:
+		names := make([]string, 0, len(candidates))
+		for _, candidate := range candidates {
+			names = append(names, candidate.BuildEnvironment)
+		}
+		return nil, fmt.Errorf(
+			"dependency %q is ambiguous across build environments %q for target %q and build platform %q",
+			depRef.String(), names, consumer.Target, consumer.BuildPlatform,
+		)
+	}
 }
 
 func (r *resolver) resolveDependency(consumer packageRef, depName string) (packageRef, error) {

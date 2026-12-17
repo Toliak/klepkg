@@ -691,8 +691,7 @@ build_environments:
     family: debian
     base:
       package: mybase
-      output: image
-      build_environment: seed
+      source_environment: seed
 repositories:
   local:
     packages:
@@ -771,8 +770,7 @@ build_environments:
     family: debian
     base:
       package: ghost
-      output: image
-      build_environment: seed
+      source_environment: seed
 repositories:
   local:
     packages:
@@ -821,8 +819,7 @@ build_environments:
     family: debian
     base:
       package: base
-      output: image
-      build_environment: seed
+      source_environment: seed
 repositories:
   local:
     packages:
@@ -854,7 +851,7 @@ containerfiles:
     artifact_platforms: [linux/amd64]
     build_platforms: [linux/amd64]
 `)
-	assertPlanError(t, root, "seed environment", "has build_platform")
+	assertPlanError(t, root, "source environment", "has build_platform")
 }
 
 func TestBaseEnvironmentCycle(t *testing.T) {
@@ -867,15 +864,13 @@ build_environments:
     family: debian
     base:
       package: base
-      output: image
-      build_environment: two
+      source_environment: two
   two:
     build_platform: linux/amd64
     family: debian
     base:
       package: base
-      output: image
-      build_environment: one
+      source_environment: one
 repositories:
   local:
     packages:
@@ -944,4 +939,281 @@ containerfiles:
     build_platforms: [linux/amd64]
 `)
 	assertPlanError(t, root, `output "image" has mode "image" and cannot be used as a build dependency`)
+}
+
+func TestEnvironmentAllowlistsAndCrossEnvironmentDependency(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+build_environments:
+  stock:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+  custom:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+repositories:
+  local:
+    type: local
+    path: packages
+    environments: [stock]
+    packages:
+      - name: lib
+      - name: app
+        environments: [custom]
+`)
+	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
+name: lib
+version: 1.0.0
+outputs:
+  data:
+    path: /out/data
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	writeFile(t, root, "packages/lib/Containerfile", "FROM scratch\n")
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+build_dependencies:
+  - package: lib
+    allow_cross_environment: true
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appID := model.NodeID("local", "app", "linux/amd64", "custom")
+	libID := model.NodeID("local", "lib", "linux/amd64", "stock")
+	if len(plan.Nodes) != 2 || plan.Nodes[appID] == nil || plan.Nodes[libID] == nil {
+		t.Fatalf("unexpected nodes: %#v", plan.Nodes)
+	}
+	if len(plan.Nodes[appID].Dependencies) != 1 || plan.Nodes[appID].Dependencies[0].NodeID != libID {
+		t.Fatalf("cross-environment dependency = %#v, want %s", plan.Nodes[appID].Dependencies, libID)
+	}
+	if len(plan.Order) != 2 || plan.Order[0] != libID || plan.Order[1] != appID {
+		t.Fatalf("unexpected build order: %v", plan.Order)
+	}
+}
+
+func TestCrossEnvironmentDependencyRequiresOptIn(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+build_environments:
+  stock:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+  custom:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+repositories:
+  local:
+    type: local
+    path: packages
+    environments: [stock]
+    packages:
+      - name: lib
+      - name: app
+        environments: [custom]
+`)
+	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
+name: lib
+version: 1.0.0
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	writeFile(t, root, "packages/lib/Containerfile", "FROM scratch\n")
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+build_dependencies:
+  - package: lib
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	assertPlanError(t, root, `dependency "local:lib" is not compatible with target "linux/amd64" and build environment "custom"`, "allow_cross_environment")
+}
+
+func TestCrossEnvironmentDependencyPrefersSameEnvironment(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+build_environments:
+  stock:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+  custom:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+repositories:
+  local:
+    type: local
+    path: packages
+    packages:
+      - name: lib
+        environments: [stock, custom]
+      - name: app
+        environments: [custom]
+`)
+	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
+name: lib
+version: 1.0.0
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	writeFile(t, root, "packages/lib/Containerfile", "FROM scratch\n")
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+build_dependencies:
+  - package: lib
+    allow_cross_environment: true
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appID := model.NodeID("local", "app", "linux/amd64", "custom")
+	libCustomID := model.NodeID("local", "lib", "linux/amd64", "custom")
+	if len(plan.Nodes[appID].Dependencies) != 1 || plan.Nodes[appID].Dependencies[0].NodeID != libCustomID {
+		t.Fatalf("dependency = %#v, want %s", plan.Nodes[appID].Dependencies, libCustomID)
+	}
+}
+
+func TestCrossEnvironmentDependencyAmbiguous(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+build_environments:
+  stock-one:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+  stock-two:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+  custom:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+repositories:
+  local:
+    type: local
+    path: packages
+    environments: [stock-one, stock-two]
+    packages:
+      - name: lib
+      - name: app
+        environments: [custom]
+`)
+	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
+name: lib
+version: 1.0.0
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	writeFile(t, root, "packages/lib/Containerfile", "FROM scratch\n")
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+build_dependencies:
+  - package: lib
+    allow_cross_environment: true
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	assertPlanError(t, root, `dependency "local:lib" is ambiguous across build environments`, "stock-one", "stock-two")
+}
+
+func TestUnknownAllowedBuildEnvironment(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+repositories:
+  local:
+    type: local
+    path: packages
+    environments: [ghost]
+    packages:
+      - name: app
+`)
+	assertPlanError(t, root, `package "local:app" environment "ghost" is not defined in build_environments`)
+}
+
+func TestBaseImagePackageMustAllowSourceEnvironment(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+build_environments:
+  seed:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+  derived:
+    build_platform: linux/amd64
+    family: debian
+    base:
+      package: base-image
+      source_environment: seed
+repositories:
+  local:
+    type: local
+    path: packages
+    environments: [derived]
+    packages:
+      - name: base-image
+`)
+	writeFile(t, root, "packages/base-image/INFO.yaml", `schema: 1
+name: base-image
+version: "1"
+output_type: image
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	writeFile(t, root, "packages/base-image/Containerfile", "FROM scratch\n")
+	assertPlanError(t, root, `package "local:base-image" is not allowed in source environment "seed"`)
 }

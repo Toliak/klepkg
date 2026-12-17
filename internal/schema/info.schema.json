@@ -210,6 +210,10 @@
         "version": {
           "type": "string",
           "description": "Optional version constraint."
+        },
+        "allow_cross_environment": {
+          "type": "boolean",
+          "description": "Allow this dependency to resolve in another build environment when it is unavailable in the consumer environment; defaults to false."
         }
       }
     }

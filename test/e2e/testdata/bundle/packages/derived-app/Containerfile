@@ -1,6 +1,8 @@
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE} AS build
+COPY --from=deps_base seed/seed.txt /incoming-seed.txt
 RUN test "$(cat /etc/klepkg-image-base-marker)" = image-base && \
+    test "$(cat /incoming-seed.txt)" = seed && \
     mkdir -p /out && \
     printf 'derived\n' > /out/derived.txt
 FROM scratch AS artifact

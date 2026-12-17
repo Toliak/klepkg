@@ -139,6 +139,10 @@
           "type": "string",
           "description": "Git revision to check out; empty defaults to HEAD."
         },
+        "environments": {
+          "$ref": "#/$defs/nameList",
+          "description": "Allowed build environments for packages in this repository; omitted means any compatible environment."
+        },
         "packages": {
           "type": "array",
           "items": {
@@ -227,6 +231,10 @@
           "pattern": "^(|[A-Za-z0-9][A-Za-z0-9._-]*)$",
           "description": "Optional bundle-local name; empty defaults to name."
         },
+        "environments": {
+          "$ref": "#/$defs/nameList",
+          "description": "Allowed build environments for this package; replaces the repository allowlist."
+        },
         "rename_dependencies": {
           "$ref": "#/$defs/renames"
         }
@@ -237,22 +245,25 @@
       "additionalProperties": false,
       "required": [
         "package",
-        "output",
-        "build_environment"
+        "source_environment"
       ],
       "properties": {
         "package": {
           "$ref": "#/$defs/name",
           "description": "Bundle-local package name that produces the image output."
         },
-        "output": {
+        "source_environment": {
           "$ref": "#/$defs/name",
-          "description": "Image output name declared by that package."
-        },
-        "build_environment": {
-          "$ref": "#/$defs/name",
-          "description": "Seed build environment used to build the base-image package."
+          "description": "Build environment that builds the base-image package."
         }
+      }
+    },
+    "nameList": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/name"
       }
     }
   }

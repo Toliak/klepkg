@@ -29,9 +29,8 @@ type BuildEnvironment struct {
 }
 
 type BaseRef struct {
-	Package          string `yaml:"package"`
-	Output           string `yaml:"output"`
-	BuildEnvironment string `yaml:"build_environment"`
+	Package           string `yaml:"package"`
+	SourceEnvironment string `yaml:"source_environment"`
 }
 
 type Repository struct {
@@ -39,6 +38,7 @@ type Repository struct {
 	Path               string            `yaml:"path"`
 	URL                string            `yaml:"url"`
 	Ref                string            `yaml:"ref"`
+	Environments       []string          `yaml:"environments"`
 	Packages           []BundlePackage   `yaml:"packages"`
 	RenameDependencies map[string]string `yaml:"rename_dependencies"`
 }
@@ -46,6 +46,7 @@ type Repository struct {
 type BundlePackage struct {
 	Name               string            `yaml:"name"`
 	LocalName          string            `yaml:"local_name"`
+	Environments       []string          `yaml:"environments"`
 	RenameDependencies map[string]string `yaml:"rename_dependencies"`
 }
 
@@ -111,9 +112,10 @@ type Output struct {
 }
 
 type BuildDependency struct {
-	Package string   `yaml:"package"`
-	Outputs []string `yaml:"outputs"`
-	Version string   `yaml:"version"`
+	Package               string   `yaml:"package"`
+	Outputs               []string `yaml:"outputs"`
+	Version               string   `yaml:"version"`
+	AllowCrossEnvironment bool     `yaml:"allow_cross_environment"`
 }
 
 type ArgFile struct {

@@ -48,8 +48,6 @@ def run(
 def make(
     root: Path, *args: str, check: bool = True
 ) -> subprocess.CompletedProcess[str]:
-    if not any(arg.startswith("BUILD_ENVIRONMENT=") for arg in args):
-        args = (*args, "BUILD_ENVIRONMENT=alpine-amd64")
     return run(root, [MAKE, "-f", "generated/Makefile", *args], check=check)
 
 
@@ -142,7 +140,6 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert not (root / "build").exists(), "generate created build state"
 
     make(root, "-j", "2")
-    make(root, "-j", "2", "BUILD_ENVIRONMENT=derived-amd64")
 
     assert (
         read_text(root / "out/linux-amd64/alpine-amd64/base/seed/seed.txt") == "seed\n"
@@ -207,6 +204,16 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert stamp_times(root) == stamps, "all-packages build modified stamps"
     unknown = make(root, "build", "PACKAGE=missing", "TARGET=linux/amd64", check=False)
     assert unknown.returncode != 0 and "unknown package/target" in unknown.stderr
+    disallowed = make(
+        root,
+        "build",
+        "PACKAGE=derived-app",
+        "TARGET=linux/amd64",
+        "BUILD_ENVIRONMENT=alpine-amd64",
+        check=False,
+    )
+    assert disallowed.returncode != 0, disallowed.stderr
+    assert "is not allowed for this package/target" in disallowed.stderr
 
     middle_a = root / "packages/middle/target-a.Containerfile"
     changed_ns = stamps["linux-amd64/alpine-amd64/middle"] + 1_000_000
@@ -230,7 +237,6 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     base_changed_ns = after["linux-amd64/alpine-amd64/image-base"] + 1_000_000
     os.utime(base_containerfile, ns=(base_changed_ns, base_changed_ns))
     make(root, "-j", "2")
-    make(root, "-j", "2", "BUILD_ENVIRONMENT=derived-amd64")
     after_base = stamp_times(root)
     assert_changed(
         after,

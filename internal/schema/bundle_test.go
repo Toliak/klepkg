@@ -21,8 +21,10 @@ repositories:
   local:
     type: local
     path: packages
+    environments: [debian-amd64]
     packages:
       - name: app
+        environments: [debian-amd64]
 `
 }
 
@@ -141,8 +143,7 @@ build_environments:
     base_image: img
     base:
       package: base
-      output: image
-      build_environment: seed
+      source_environment: seed
 repositories:
   local:
     type: local
@@ -153,7 +154,7 @@ repositories:
 			want: []string{`build_environments.env`},
 		},
 		{
-			name: "environment base missing output",
+			name: "environment base missing source environment",
 			body: `schema: 1
 default_target: linux/amd64
 build_environments:
@@ -162,7 +163,6 @@ build_environments:
     family: debian
     base:
       package: base
-      build_environment: seed
 repositories:
   local:
     type: local
@@ -170,7 +170,17 @@ repositories:
     packages:
       - name: app
 `,
-			want: []string{`build_environments.env.base`, `missing required property "output"`},
+			want: []string{`build_environments.env.base`, `missing required property "source_environment"`},
+		},
+		{
+			name: "empty repository environment allowlist",
+			body: strings.Replace(validBundle(), "environments: [debian-amd64]", "environments: []", 1),
+			want: []string{`repositories.local.environments`},
+		},
+		{
+			name: "duplicate package environment allowlist",
+			body: strings.Replace(validBundle(), "      - name: app\n        environments: [debian-amd64]", "      - name: app\n        environments: [debian-amd64, debian-amd64]", 1),
+			want: []string{`repositories.local.packages[0].environments`},
 		},
 		{
 			name: "duplicate mapping key",

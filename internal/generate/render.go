@@ -458,21 +458,30 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString(".DEFAULT_GOAL := all\n")
 	b.WriteString("\n")
 	b.WriteString("KLEPKG_HELPER := $(dir $(lastword $(MAKEFILE_LIST)))klepkg-build.sh\n")
+	b.WriteString("BUILD_ENVIRONMENT ?=\n")
 
 	envPlatforms := map[string]string{}
+	type nodeKey struct{ slug, local string }
+	candidates := map[nodeKey]map[string]string{}
 	for _, nd := range nodes {
+		slug, err := nodeTargetSlug(nd.Node)
+		if err != nil {
+			panic("invalid target in rendered plan: " + err.Error())
+		}
 		envPlatforms[nd.Node.BuildEnvironment] = nd.Node.BuildPlatform
+		key := nodeKey{slug: slug, local: nd.Node.LocalName}
+		if candidates[key] == nil {
+			candidates[key] = map[string]string{}
+		}
+		candidates[key][nd.Node.BuildEnvironment] = nd.Node.BuildPlatform
 	}
 	envNames := make([]string, 0, len(envPlatforms))
 	for name := range envPlatforms {
 		envNames = append(envNames, name)
 	}
 	sort.Strings(envNames)
-	b.WriteString("BUILD_ENVIRONMENT ?= $(shell sh '$(KLEPKG_HELPER)' select-environment")
-	for _, name := range envNames {
-		b.WriteString(" " + shellQuote(name+"="+envPlatforms[name]))
-	}
-	b.WriteString(")\n")
+	knownEnvs := strings.Join(envNames, " ")
+
 	defaultPlatform, err := model.ParsePlatform(plan.DefaultTarget)
 	if err != nil {
 		panic("invalid default target in rendered plan: " + err.Error())
@@ -483,10 +492,9 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString("TARGET ?= $(DEFAULT_TARGET)\n")
 	b.WriteString("TARGET_SLUG = $(subst /,-,$(TARGET))\n")
 	b.WriteString("PACKAGE ?=\n")
+	b.WriteString("KNOWN_BUILD_ENVIRONMENTS := " + knownEnvs + "\n")
+	b.WriteString("\n")
 
-	allStamps := map[string][]string{}
-	targetStamps := map[string]map[string][]string{}
-	packageStamps := map[string]map[string][]string{}
 	for _, nd := range nodes {
 		slug, err := nodeTargetSlug(nd.Node)
 		if err != nil {
@@ -494,54 +502,85 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 		}
 		env := nd.Node.BuildEnvironment
 		local := nd.Node.LocalName
-		allStamps[env] = append(allStamps[env], nd.Stamp)
-		if targetStamps[env] == nil {
-			targetStamps[env] = map[string][]string{}
-		}
-		targetStamps[env][slug] = append(targetStamps[env][slug], nd.Stamp)
-		if packageStamps[env] == nil {
-			packageStamps[env] = map[string][]string{}
-		}
-		packageStamps[env][local] = append(packageStamps[env][local], nd.Stamp)
 		b.WriteString("STAMP__" + escapeMake(env) + "__" + escapeMake(slug) + "__" + escapeMake(local) + " := " + escapeMake(nd.Stamp) + "\n")
 	}
-	for _, env := range envNames {
-		b.WriteString("ALL_STAMPS__" + escapeMake(env) + " := " + escapeMakeList(allStamps[env]) + "\n")
-		targetNames := make([]string, 0, len(targetStamps[env]))
-		for slug := range targetStamps[env] {
-			targetNames = append(targetNames, slug)
+
+	keys := make([]nodeKey, 0, len(candidates))
+	for key := range candidates {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].slug != keys[j].slug {
+			return keys[i].slug < keys[j].slug
 		}
-		sort.Strings(targetNames)
-		for _, slug := range targetNames {
-			b.WriteString("TARGET_STAMPS__" + escapeMake(env) + "__" + escapeMake(slug) + " := " + escapeMakeList(targetStamps[env][slug]) + "\n")
+		return keys[i].local < keys[j].local
+	})
+
+	targetNodeVars := map[string][]string{}
+	packageNodeVars := map[string][]string{}
+	allNodeVars := make([]string, 0, len(keys))
+	for _, key := range keys {
+		slug := key.slug
+		local := key.local
+		baseName := "__" + escapeMake(slug) + "__" + escapeMake(local)
+		b.WriteString("STAMP__ENVIRONMENT_SELECTION_ERROR" + baseName + " := __klepkg-environment-error\n")
+		b.WriteString("HAS_NODE__" + escapeMake(slug) + "__" + escapeMake(local) + " := 1\n")
+		b.WriteString("ENV__" + escapeMake(slug) + "__" + escapeMake(local) + " = $(shell sh '$(KLEPKG_HELPER)' select-environment '$(BUILD_ENVIRONMENT)'")
+		envList := make([]string, 0, len(candidates[key]))
+		for env := range candidates[key] {
+			envList = append(envList, env)
 		}
-		packageNames := make([]string, 0, len(packageStamps[env]))
-		for local := range packageStamps[env] {
-			packageNames = append(packageNames, local)
+		sort.Strings(envList)
+		for _, env := range envList {
+			b.WriteString(" " + shellQuote(env+"="+candidates[key][env]))
 		}
-		sort.Strings(packageNames)
-		for _, local := range packageNames {
-			b.WriteString("PACKAGE_STAMPS__" + escapeMake(env) + "__" + escapeMake(local) + " := " + escapeMakeList(packageStamps[env][local]) + "\n")
-		}
+		b.WriteString(" || printf ENVIRONMENT_SELECTION_ERROR)\n")
+		b.WriteString("NODE__" + escapeMake(slug) + "__" + escapeMake(local) + " = $(STAMP__$(ENV__" + escapeMake(slug) + "__" + escapeMake(local) + ")" + baseName + ")\n")
+		nodeVar := "NODE__" + escapeMake(slug) + "__" + escapeMake(local)
+		targetNodeVars[slug] = append(targetNodeVars[slug], nodeVar)
+		packageNodeVars[local] = append(packageNodeVars[local], nodeVar)
+		allNodeVars = append(allNodeVars, nodeVar)
 	}
 	b.WriteString("\n")
+	b.WriteString("ALL_NODE_VARS := " + strings.Join(allNodeVars, " ") + "\n")
+	targetSlugs := make([]string, 0, len(targetNodeVars))
+	for slug := range targetNodeVars {
+		targetSlugs = append(targetSlugs, slug)
+	}
+	sort.Strings(targetSlugs)
+	for _, slug := range targetSlugs {
+		b.WriteString("TARGET_NODE_VARS__" + escapeMake(slug) + " := " + strings.Join(targetNodeVars[slug], " ") + "\n")
+	}
+	locals := make([]string, 0, len(packageNodeVars))
+	for local := range packageNodeVars {
+		locals = append(locals, local)
+	}
+	sort.Strings(locals)
+	for _, local := range locals {
+		b.WriteString("PACKAGE_NODE_VARS__" + escapeMake(local) + " := " + strings.Join(packageNodeVars[local], " ") + "\n")
+	}
+	b.WriteString("ALL_SELECTED_STAMPS = $(foreach v,$(ALL_NODE_VARS),$($(v)))\n")
+	b.WriteString("TARGET_SELECTED_STAMPS = $(foreach v,$(TARGET_NODE_VARS__$(TARGET_SLUG)),$($(v)))\n")
+	b.WriteString("PACKAGE_SELECTED_STAMPS = $(foreach v,$(PACKAGE_NODE_VARS__$(PACKAGE)),$($(v)))\n")
+	b.WriteString("NODE_SELECTED_STAMP = $(NODE__$(TARGET_SLUG)__$(PACKAGE))\n")
+	b.WriteString("\n")
 	b.WriteString(".SECONDEXPANSION:\n")
-	b.WriteString(".PHONY: all build check-env\n")
-	b.WriteString("all: check-env $(ALL_STAMPS__$(BUILD_ENVIRONMENT))\n")
+	b.WriteString(".PHONY: all build check-env __klepkg-environment-error\n")
+	b.WriteString("all: check-env $$(ALL_SELECTED_STAMPS)\n")
 	b.WriteString("check-env:\n")
-	b.WriteString("\t@test -n \"$(BUILD_ENVIRONMENT)\" || { echo \"no build environment selected; set BUILD_ENVIRONMENT\" >&2; exit 2; }\n")
-	b.WriteString("\t@test -n \"$(ALL_STAMPS__$(BUILD_ENVIRONMENT))\" || { echo \"unknown build environment: $(BUILD_ENVIRONMENT)\" >&2; exit 2; }\n")
-	b.WriteString("build: $$(if $$(PACKAGE),$$(if $$(filter all,$$(TARGET)),$$(PACKAGE_STAMPS__$$(BUILD_ENVIRONMENT)__$$(PACKAGE)),$$(STAMP__$$(BUILD_ENVIRONMENT)__$$(TARGET_SLUG)__$$(PACKAGE))),$$(if $$(filter all,$$(TARGET)),$$(ALL_STAMPS__$$(BUILD_ENVIRONMENT)),$$(TARGET_STAMPS__$$(BUILD_ENVIRONMENT)__$$(TARGET_SLUG))))\n")
-	b.WriteString("\t@test -n \"$(BUILD_ENVIRONMENT)\" || { echo \"no build environment selected; set BUILD_ENVIRONMENT\" >&2; exit 2; }\n")
+	b.WriteString("\t@if [ -n \"$(BUILD_ENVIRONMENT)\" ]; then case \" $(KNOWN_BUILD_ENVIRONMENTS) \" in *\" $(BUILD_ENVIRONMENT) \"*) ;; *) echo \"unknown build environment: $(BUILD_ENVIRONMENT)\" >&2; exit 2;; esac; fi\n")
+	b.WriteString("build: $$(if $$(PACKAGE),$$(if $$(filter all,$$(TARGET)),$$(PACKAGE_SELECTED_STAMPS),$$(NODE_SELECTED_STAMP)),$$(if $$(filter all,$$(TARGET)),$$(ALL_SELECTED_STAMPS),$$(TARGET_SELECTED_STAMPS)))\n")
 	b.WriteString("\t@if [ -n \"$(PACKAGE)\" ]; then \\\n")
 	b.WriteString("\t  if [ \"$(TARGET)\" = all ]; then \\\n")
-	b.WriteString("\t    test -n \"$(PACKAGE_STAMPS__$(BUILD_ENVIRONMENT)__$(PACKAGE))\" || { echo \"unknown package: $(PACKAGE) in build environment $(BUILD_ENVIRONMENT)\" >&2; exit 2; }; \\\n")
+	b.WriteString("\t    test -n \"$(PACKAGE_NODE_VARS__$(PACKAGE))\" || { echo \"unknown package: $(PACKAGE)\" >&2; exit 2; }; \\\n")
 	b.WriteString("\t  else \\\n")
-	b.WriteString("\t    test -n \"$(STAMP__$(BUILD_ENVIRONMENT)__$(TARGET_SLUG)__$(PACKAGE))\" || { echo \"unknown package/target: $(PACKAGE)/$(TARGET) in build environment $(BUILD_ENVIRONMENT)\" >&2; exit 2; }; \\\n")
+	b.WriteString("\t    test -n \"$(HAS_NODE__$(TARGET_SLUG)__$(PACKAGE))\" || { echo \"unknown package/target: $(PACKAGE)/$(TARGET)\" >&2; exit 2; }; \\\n")
 	b.WriteString("\t  fi; \\\n")
 	b.WriteString("\telif [ \"$(TARGET)\" != all ]; then \\\n")
-	b.WriteString("\t  test -n \"$(TARGET_STAMPS__$(BUILD_ENVIRONMENT)__$(TARGET_SLUG))\" || { echo \"unknown target: $(TARGET) in build environment $(BUILD_ENVIRONMENT)\" >&2; exit 2; }; \\\n")
+	b.WriteString("\t  test -n \"$(TARGET_NODE_VARS__$(TARGET_SLUG))\" || { echo \"unknown target: $(TARGET)\" >&2; exit 2; }; \\\n")
 	b.WriteString("\tfi\n")
+	b.WriteString("__klepkg-environment-error:\n")
+	b.WriteString("\t@exit 2\n")
 }
 
 func writeRecipeArg(b *strings.Builder, flag string, values ...string) {

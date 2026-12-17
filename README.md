@@ -61,15 +61,20 @@ Packages present in a repository but omitted from the bundle are ignored.
 artifact platform such as `linux/amd64` or `linux/arm64`; targets are derived
 from the explicit package Containerfile selectors and must be realizable by at
 least one build environment. `default_target` must name a derived target. A
-build environment's `base` may reference an image output of a selected package
-built under a separate seed build environment with the same `build_platform`.
+build environment's `base` references a selected package's sole image output and
+names a `source_environment` with the same `build_platform` that builds it.
+Repositories and package selections may set `environments: [...]` allowlists;
+package lists replace repository defaults, and the base-image package must allow
+its source environment.
 
 Each selected package has a bundle-local name (defaulting to its source name)
 and an optional `local_name`. Local names must be unique across the bundle.
 Repository-level and package-level `rename_dependencies` rules map dependency
 names written in `INFO.yaml` to final local package names; package rules
 override repository rules. Package dependency entries contain package names
-only, without repository qualification.
+only, without repository qualification. A dependency may set
+`allow_cross_environment: true` to permit resolution in another allowed build
+environment when no same-environment variant exists.
 
 A package contains `INFO.yaml`, optional `ARG.yaml`, explicitly selected
 Containerfiles, and optional `overlay/`. `INFO.yaml` requires explicit
@@ -89,8 +94,11 @@ archive under `out/` for use as a package-built base image.
 Recipes receive both `KLEPKG_BUILD_PLATFORM`/`KLEPKG_BUILD_OS`/`KLEPKG_BUILD_ARCH`
 (and variant) and `KLEPKG_ARTIFACT_PLATFORM`/`KLEPKG_ARTIFACT_OS`/`KLEPKG_ARTIFACT_ARCH`
 (and variant) as reserved build arguments. Native and cross builds share one
-target per artifact platform; a host selects the unique native build
-environment or `BUILD_ENVIRONMENT=<name>` selects one explicitly. Build paths are
+target per artifact platform. Each requested package and target selects the
+unique allowed build environment matching the host platform; multiple host
+matches require explicit `BUILD_ENVIRONMENT=<name>`, which must be allowed for
+every requested package. Different packages may therefore build in different
+environments in one invocation. Build paths are
 `build/<target-slug>/<build-environment>/<local-package>/` and published paths
 `out/<target-slug>/<build-environment>/<local-package>/`.
 
@@ -98,7 +106,10 @@ Dependency packages are passed as named Podman build contexts
 `deps_<dependency-name>=out/<target-slug>/<build-environment>/<local-package>/`. The package Containerfile
 consumes them with `COPY --from=deps_<dependency-name>` or `RUN --mount=...`;
 archive artifacts remain `.tar.zst` files and raw artifacts remain files. The
-tool does not copy or pre-extract dependency trees.
+tool does not copy or pre-extract dependency trees. Dependencies keep the same
+artifact target and build platform and prefer the consumer's environment;
+another allowed environment is used only when the dependency opts in with
+`allow_cross_environment: true`.
 
 ## Configuration
 
@@ -237,9 +248,9 @@ KLEPKG_E2E=1 KLEPKG_BIN="$PWD/dist/klepkg-test-linux-amd64" uv --directory test 
 The fixture covers multiple artifact targets, a cross-compiled artifact target,
 dependency chains, multiple artifacts, raw passthrough, bundle-local renaming
 and dependency context aliases, explicit Containerfile selection, artifact-only
-exports, a package-built base image, build-environment selection,
-all-packages/TARGET=all builds, no-op rebuilds, target-specific rebuilds, and
-failed build cleanup.
+exports, a package-built base image, mixed build-environment selection,
+cross-environment dependencies, all-packages/TARGET=all builds, no-op rebuilds,
+target-specific rebuilds, and failed build cleanup.
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
 environment-supplied `file://` re-copying without checksum verification,
 committed `file://` checksum enforcement, dispatch, and

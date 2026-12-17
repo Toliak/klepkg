@@ -157,10 +157,14 @@ func TestRenderDeterministic(t *testing.T) {
 		"SHELL := /bin/sh",
 		".ONESHELL:",
 		"KLEPKG_HELPER :=",
-		"select-environment 'debian-amd64=linux/amd64'",
+		"select-environment '$(BUILD_ENVIRONMENT)' 'debian-amd64=linux/amd64'",
 		"DEFAULT_TARGET := linux/amd64",
 		"STAMP__debian-amd64__linux-amd64__app := build/linux-amd64/debian-amd64/app/.stamp",
-		"ALL_STAMPS__debian-amd64 :=",
+		"ENV__linux-amd64__app = $(shell sh '$(KLEPKG_HELPER)' select-environment '$(BUILD_ENVIRONMENT)' 'debian-amd64=linux/amd64'",
+		"NODE__linux-amd64__app = $(STAMP__$(ENV__linux-amd64__app)__linux-amd64__app)",
+		"ALL_NODE_VARS := NODE__linux-amd64__app NODE__linux-amd64__base",
+		"TARGET_NODE_VARS__linux-amd64 := NODE__linux-amd64__app NODE__linux-amd64__base",
+		"PACKAGE_NODE_VARS__app := NODE__linux-amd64__app",
 		"build/linux-amd64/debian-amd64/base/.stamp",
 		"build/linux-amd64/debian-amd64/app/.stamp",
 		"--context 'deps_base'",
@@ -323,9 +327,11 @@ func TestRenderImageOutputAndPackageBase(t *testing.T) {
 	}
 	text := string(rendered)
 	for _, want := range []string{
-		"ALL_STAMPS__production-env := build/linux-arm64/production-env/app/.stamp",
-		"TARGET_STAMPS__production-env__linux-arm64 := build/linux-arm64/production-env/app/.stamp",
-		"PACKAGE_STAMPS__production-env__app := build/linux-arm64/production-env/app/.stamp",
+		"KNOWN_BUILD_ENVIRONMENTS := production-env seed-env",
+		"ALL_NODE_VARS := NODE__linux-amd64__base NODE__linux-arm64__app",
+		"TARGET_NODE_VARS__linux-arm64 := NODE__linux-arm64__app",
+		"PACKAGE_NODE_VARS__app := NODE__linux-arm64__app",
+		"ENV__linux-arm64__app = $(shell sh '$(KLEPKG_HELPER)' select-environment '$(BUILD_ENVIRONMENT)' 'production-env=linux/amd64'",
 		"build/linux-amd64/seed-env/base/.stamp",
 		"--base-image-archive 'out/linux-amd64/seed-env/base/image.oci.tar'",
 		"--output-type 'image'",
@@ -369,14 +375,21 @@ func TestHelperSelectEnvironment(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
-	got, err := run("native="+host, "other=linux/other")
+	got, err := run("", "native="+host, "other=linux/other")
 	if err != nil || got != "native" {
 		t.Fatalf("select unique native environment = %q, %v", got, err)
 	}
-	if _, err := run("other=linux/other"); err == nil {
+	got, err = run("other", "native="+host, "other=linux/other")
+	if err != nil || got != "other" {
+		t.Fatalf("select explicit environment = %q, %v", got, err)
+	}
+	if _, err := run("missing", "native="+host); err == nil {
+		t.Fatal("expected disallowed explicit environment error")
+	}
+	if _, err := run("", "other=linux/other"); err == nil {
 		t.Fatal("expected no-match error")
 	}
-	if _, err := run("one="+host, "two="+host); err == nil {
+	if _, err := run("", "one="+host, "two="+host); err == nil {
 		t.Fatal("expected ambiguous-match error")
 	}
 }

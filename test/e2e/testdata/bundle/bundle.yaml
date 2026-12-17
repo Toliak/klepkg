@@ -10,18 +10,19 @@ build_environments:
     family: derived
     base:
       package: image-base
-      output: image
-      build_environment: alpine-amd64
+      source_environment: alpine-amd64
 repositories:
   local:
     type: local
     path: packages
+    environments: [alpine-amd64]
     packages:
       - name: base
       - name: middle
       - name: app
       - name: image-base
       - name: derived-app
+        environments: [derived-amd64]
   extra:
     type: local
     path: extra
