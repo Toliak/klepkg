@@ -44,7 +44,14 @@ Package defaults may reference other ARGs in the same package with `${NAME}`.
 ## Bundle values and wiring
 
 Non-secret values, overrides, and `${...}` wiring live in the committed
-`bundle-config.yaml` at the bundle root:
+`bundle-config.yaml` at the bundle root. Child bundles composed into the parent
+contribute non-secret values relevant to their imported packages and
+environments as namespaced inherited defaults: child bundle-local values appear
+as `<bundle-alias>.<VALUE>` and child package values map to the parent's
+imported local package name. References in inherited expressions are remapped
+accordingly. The parent `bundle-config.yaml` overrides inherited values; child
+secret files are never read.
+
 
 ```yaml
 schema: 1

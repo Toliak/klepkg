@@ -30,6 +30,12 @@ func Materialize(ctx context.Context, root, name string, repo model.Repository, 
 	if err != nil {
 		return model.LockedRepository{}, err
 	}
+	return MaterializeAt(ctx, dir, repo, locked, useLock)
+}
+
+// MaterializeAt materializes a git repository at an explicit workspace
+// directory and checks out the requested or locked revision.
+func MaterializeAt(ctx context.Context, dir string, repo model.Repository, locked model.LockedRepository, useLock bool) (model.LockedRepository, error) {
 	url := repo.URL
 	ref := normalizeRef(repo.Ref)
 	if err := validateRef(ref); err != nil {

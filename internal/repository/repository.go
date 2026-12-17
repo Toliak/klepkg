@@ -74,6 +74,40 @@ func ResolveLocal(root, rel string) (string, error) {
 	return joined, nil
 }
 
+// ResolveLocalPath validates a root-relative local path and returns it. Unlike
+// ResolveLocal it tolerates a path that does not exist yet, while still
+// rejecting escapes and symlink escapes for existing paths.
+func ResolveLocalPath(root, rel string) (string, error) {
+	if rel == "" {
+		return "", errors.New("local path is empty")
+	}
+	if filepath.IsAbs(rel) {
+		return "", fmt.Errorf("local path %q must be relative to the bundle root", rel)
+	}
+	clean := filepath.Clean(rel)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("local path %q escapes the bundle root", rel)
+	}
+	joined := filepath.Join(root, clean)
+	if !within(root, joined) {
+		return "", fmt.Errorf("local path %q escapes the bundle root", rel)
+	}
+	info, err := os.Stat(joined)
+	if err == nil {
+		if !info.IsDir() {
+			return "", fmt.Errorf("local path %q is not a directory", rel)
+		}
+		if _, err := ResolveLocal(root, rel); err != nil {
+			return "", err
+		}
+		return joined, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return joined, nil
+	}
+	return "", fmt.Errorf("local path %q: %w", rel, err)
+}
+
 func within(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
@@ -219,4 +253,54 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	}
 	cleanup = false
 	return nil
+}
+
+// NestedBundleRoot returns the workspace path for a child bundle at the given
+// alias path below the top-level bundle root.
+func NestedBundleRoot(root string, aliases []string) (string, error) {
+	parts, err := nestedAliasParts(aliases)
+	if err != nil {
+		return "", err
+	}
+	base := filepath.Join(root, ".packages", ".klepkg", "bundles")
+	dir := filepath.Join(append([]string{base}, append(parts, "root")...)...)
+	if !within(base, dir) {
+		return "", fmt.Errorf("bundle path escapes %s", base)
+	}
+	return dir, nil
+}
+
+// NestedRepoDir returns the workspace path for a repository belonging to the
+// child bundle at the given alias path.
+func NestedRepoDir(root string, aliases []string, name string) (string, error) {
+	parts, err := nestedAliasParts(aliases)
+	if err != nil {
+		return "", err
+	}
+	if err := ValidateName(name); err != nil {
+		return "", err
+	}
+	base := filepath.Join(root, ".packages", ".klepkg", "bundles")
+	dir := filepath.Join(append([]string{base}, append(parts, "repos", name)...)...)
+	if !within(base, dir) {
+		return "", fmt.Errorf("repository path escapes %s", base)
+	}
+	return dir, nil
+}
+
+func nestedAliasParts(aliases []string) ([]string, error) {
+	if len(aliases) == 0 {
+		return nil, fmt.Errorf("nested bundle path is empty")
+	}
+	parts := make([]string, 0, len(aliases))
+	for _, alias := range aliases {
+		if alias == "." || alias == ".." {
+			return nil, fmt.Errorf("invalid bundle alias %q", alias)
+		}
+		if err := ValidateName(alias); err != nil {
+			return nil, err
+		}
+		parts = append(parts, alias)
+	}
+	return parts, nil
 }

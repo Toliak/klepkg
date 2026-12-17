@@ -44,9 +44,10 @@ KLEPKG_E2E=1 KLEPKG_BIN="$PWD/dist/klepkg-test-linux-amd64" uv --directory test 
 The fixture covers multiple artifact targets, a cross-compiled artifact target,
 dependency chains, multiple artifacts, raw passthrough, bundle-local renaming
 and dependency context aliases, explicit Containerfile selection, artifact-only
-exports, a package-built base image, mixed build-environment selection,
-cross-environment dependencies, all-packages/TARGET=all builds, no-op rebuilds,
-target-specific rebuilds, and failed build cleanup.
+exports, package-built base images, composed child bundle imports with inherited
+configuration and overrides, mixed build-environment selection, cross-environment
+dependencies, all-packages/TARGET=all builds, no-op rebuilds, target-specific
+rebuilds, and failed build cleanup.
 
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
 environment-supplied `KLEPKG_FILE` re-copying without checksum verification,

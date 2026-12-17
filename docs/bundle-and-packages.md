@@ -18,8 +18,8 @@ the exact embedded schema to stdout, for example:
 
 - `bundle.yaml` — single declarative configuration: package references,
   reusable `build_environments` (`build_platform`, `family`, and either a pinned
-  base image or a package-built image reference), `repositories`, and default
-  target
+  base image or a package-built image reference), `repositories`, optional
+  composed `bundles`, and default target
 - `bundle-config.yaml` — committed non-secret configuration values and wiring
   expressions keyed by bundle-local value name or `<local-package>/<ARG>`
 - `repositories.lock` — resolved external repository revisions
@@ -28,6 +28,7 @@ the exact embedded schema to stdout, for example:
   per-architecture hashes
 - `.tool/klepkg` — ignored downloaded tool
 - `packages/` — optional bundle-local packages
+- `bundles/` — optional bundle-local child bundles
 - `generated/Makefile` and `generated/klepkg-build.sh` — generated build files
 - `.packages/` — ignored materialized external repositories
 - `build/` and `out/` — build state and published artifacts
@@ -59,6 +60,43 @@ override repository rules. Package dependency entries contain package names
 only, without repository qualification. A dependency may set
 `allow_cross_environment: true` to permit resolution in another allowed build
 environment when no same-environment variant exists.
+
+## Composed bundles
+
+A bundle may import explicit packages and build environments from child bundles
+under `bundles:`. Each child is a `local` path contained within the parent
+bundle root or a pinned `git` repository (`url` and optional `ref`). Imports
+list child bundle-local names and optional parent `local_name` values:
+
+```yaml
+bundles:
+  bases:
+    type: local
+    path: bundles/bases
+    packages:
+      - name: image-base
+        local_name: base-image
+    environments:
+      - name: debian-amd64
+        local_name: base-debian-amd64
+```
+
+Only listed packages and environments are imported. The child bundle is loaded
+recursively and its exported names are remapped into the parent namespace.
+Imported package dependencies must also be imported; imported environment base
+references must map to imported packages/environments; package environment
+allowlists are intersected with imported environments. Name collisions,
+duplicate underlying imports, and composition cycles are errors. Child
+`default_target`, wrapper files, generated files, build/out directories, child
+`repositories.lock`, and child secrets are ignored.
+
+Child non-secret configuration values relevant to imported packages/environments
+are inherited as namespaced defaults and overridden by the parent's
+`bundle-config.yaml`. `init` recursively materializes child bundles and their
+repositories under the top-level `.packages/` workspace and writes a recursive
+`repositories.lock`; `check` and `generate` load the composition offline from
+those initialized resources. Contributing child bundle and configuration files
+are included in generated build prerequisites.
 
 ## Package definitions
 

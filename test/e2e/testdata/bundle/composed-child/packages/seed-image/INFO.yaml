@@ -1,0 +1,13 @@
+schema: 1
+name: seed-image
+version: "1.0.0"
+revision: "1"
+output_type: image
+outputs:
+  image:
+    mode: image
+containerfiles:
+  - file: Containerfile
+    family: alpine
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]

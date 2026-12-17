@@ -71,6 +71,8 @@ The execution platform is separate: a build environment supplies a `build_platfo
 
 A bundle is a product- or project-specific collection of package references, target configuration, and bootstrap pins. Package definitions may live in bundle-local directories or in external Git repositories materialized under an ignored workspace directory; Git submodules are not used. The bundle's package list is the exhaustive selected build set: transitive build dependencies must also be selected, and unselected packages in a repository are ignored.
 
+A bundle may compose child bundles (`bundles:` in `bundle.yaml`) by explicitly importing named child packages and build environments under parent-local names. Composition is flattened into the top-level plan: the top-level bundle owns configuration, locking, generation, and builds; child wrappers, default targets, child lock files, generated files, and secrets are ignored.
+
 ### Build node
 
 A build node variant is one package built for one target and one build environment. It is the unit of dependency ordering and incremental rebuilds and produces all of that package's declared artifacts for that target.
@@ -100,6 +102,7 @@ package-bundle/
 ├── klepkgw                    # stable handwritten host entry point
 ├── .tool/klepkg               # ignored downloaded tool
 ├── packages/                  # optional bundle-local packages
+├── bundles/                   # optional bundle-local child bundles
 ├── generated/Makefile         # generated build graph and node invocations
 ├── generated/klepkg-build.sh  # generated build helper
 ├── .packages/                 # ignored materialized repositories
@@ -319,6 +322,8 @@ The tool does not normalize archive metadata; packages that publish archives are
 
 ## 11. Bundle responsibilities
 
+A bundle may explicitly import packages and environments from child bundles at local paths inside its root or from pinned Git repositories. Imports are exhaustive and remapped into the parent namespace; missing imported dependencies, unresolved base references, duplicate imports, and composition cycles are errors. Child non-secret configuration values relevant to imported entities are inherited as namespaced defaults and overridden by the parent's configuration. Recursive `init` materializes and locks all nested resources in the top-level lock; `check` and `generate` remain offline and require the composition to be initialized.
+
 The bundle determines:
 
 - which packages participate (an exhaustive selection, including transitive build dependencies);
@@ -369,6 +374,7 @@ References use `${NAME}` within the current scope (package defaults resolve same
 ### Storage and secrets
 
 - Non-secret answers are written to committed `bundle-config.yaml` at the bundle root.
+- Child bundle non-secret configuration relevant to imported packages/environments is inherited as namespaced defaults (`<bundle-alias>.<VALUE>` for bundle-local values and the parent-local package name for package values); the parent root `bundle-config.yaml` overrides it. Child secret files are never read; only the top-level secrets file exists.
 - Secret answers are written separately with restrictive permissions to ignored `.bundle/config.secrets` (mode 0600), or supplied at runtime by an external mechanism.
 - Secrets must never appear in ARG values, generated Makefiles, build manifests, logs, or committed files. Initialization does not consume configured secret values (§16, item 2).
 - `klepkg check` checks that every required variable has a valid resolved value before a build plan is generated.
@@ -469,6 +475,8 @@ This section is the canonical record for decisions collected from the three repo
 15. **Bundle and package schemas.** `bundle.yaml` and package `INFO.yaml` structural validation are driven by embedded draft 2020-12 JSON Schemas; `klepkg schema [bundle|info]` prints those exact bytes. Non-expressible semantic rules remain in the loader/resolver, while all schema-expressible constraints are enforced through the same schema rather than duplicated in Go.
 16. **Package output types, target compatibility, and environment selection.** Package `INFO.yaml` declares `output_type: rootfs` (default) or `image`. Rootfs packages keep the artifact-only `--output type=local` contract and require explicit single-file outputs produced by the Containerfile; output paths/filenames expand reserved target variables per node. Only image packages may omit `outputs`, yielding one implicit artifact named after the package. Image packages have exactly one image output (explicit or implicit), require artifact platform equal to build platform, save an OCI archive, and record tag/hash. A build environment may use `base` to reference a selected package's sole image output built under its `source_environment` with the same build platform. Targets are derived artifact platforms; explicit package `containerfiles` entries define family/artifact/build platform support with tuple-collision validation. Repository and package selections may restrict allowed environments as unordered lists, with package lists replacing repository defaults. The generated build selects environments per package and artifact target for the host platform, allowing mixed-environment builds; explicit `BUILD_ENVIRONMENT` must be allowed. Dependencies prefer the same environment and may resolve in another allowed environment only when the dependency declaration sets `allow_cross_environment: true`, preserving artifact target and build platform. Incompatible package/target/env variants are skipped where unrestricted or rejected when disallowed, incompatible dependencies are errors, and a package realizable by no allowed environment is an error.
 
+17. **Bundle composition.** A bundle may compose child bundles via an optional `bundles:` map with explicit `local` (inside the parent root) or `git` sources and explicit package/environment import lists (`name` plus optional parent `local_name`). Imports are flattened into one plan using parent-local package/environment names; imported package dependencies must be imported explicitly, imported environment base references must map to imported entities, and package environment allowlists are mapped through imported environments. Imported package dependency resolution rules are preserved and remapped; duplicate underlying imports, name collisions, and composition cycles are errors. Child non-secret config values relevant to imported entities are inherited as namespaced defaults and overridden by the top-level `bundle-config.yaml`; `configure` sees the composed definitions and writes only top-level overrides. Child wrapper/default target, child lock files, generated files, build/out directories, and child secrets are ignored. `init` recursively materializes git child bundles and nested repositories under the top-level workspace and writes one authoritative recursive `repositories.lock`; `--update` refreshes the whole tree and failures leave the old lock untouched. Offline `check`/`generate` require nested resources to be initialized and include contributing nested bundle/config files as rebuild prerequisites.
+
 ## 17. Implementation reference
 
 The initial implementation uses:
@@ -484,7 +492,8 @@ The initial implementation uses:
 - dependency packages exposed as named Podman build contexts `deps_<dependency-name>=out/<target-slug>/<build-environment>/<local-package>/`; published artifact files are consumed directly without host extraction;
 - artifact-only final Containerfile stages for `output_type: rootfs` packages built with local Podman `--output type=local,dest=...`, using the package overlay directly as main context and `-f` for the Containerfile;
 - package `INFO.yaml` JSON Schema with required explicit `containerfiles` selectors, derived artifact targets, explicit single-file rootfs outputs with reserved target-variable placeholders, and `output_type: image` archives consumed through package-built base images;
-- generated `generated/Makefile` plus `generated/klepkg-build.sh`: the Makefile exposes variant stamp targets, `all`, and `build` (`PACKAGE`, `TARGET`, optional `BUILD_ENVIRONMENT`) with resolved node invocations and per-package/target environment selection; the helper selects each node's unique allowed host-native environment or validates the explicit override, injects reserved build/artifact platform ARGs, and performs cleanup, export validation, output copying, image save/load, manifest generation, and atomic publication;
+- generated `generated/Makefile` plus `generated/klepkg-build.sh`: the Makefile exposes variant stamp targets, `all`, and `build` (`PACKAGE`, `TARGET`, optional `BUILD_ENVIRONMENT`) with resolved node invocations and per-package/target environment selection; the helper selects each node's unique allowed host-native environment or validates the explicit override, injects reserved build/artifact platform ARGs, and performs cleanup, export validation, output copying, image save/load, manifest generation, and atomic publication; contributing nested bundle/config files are included as rebuild prerequisites;
+- explicit bundle composition (`bundles:` with package/environment imports), flattened shared loader/resolver with remapped dependency rules and environment allowlists, inherited config defaults with top-level overrides, recursive init and recursive lock tree, scoped nested workspace paths, and offline loading from initialized nested resources;
 - a stable bundle wrapper (`klepkgw bundle:build`) that invokes the generated Makefile;
 - a bundle `klepkgw` wrapper whose canonical source is `klepkg/wrapper/klepkgw` and whose tests live in `klepkg`; it lazily downloads `.tool/klepkg`, verifies downloads using pins in `klepkgw.conf`, re-copies environment-supplied `KLEPKG_FILE` development binaries without hash checks, and runs any `klepkg:*` command, with all `klepkg` commands executed directly on the host (repository materialization uses pure-Go go-git v6 with SHA-1/SHA-256 support).
 

@@ -32,7 +32,6 @@
     },
     "repositories": {
       "type": "object",
-      "minProperties": 1,
       "patternProperties": {
         "^[A-Za-z0-9][A-Za-z0-9._-]*$": {
           "$ref": "#/$defs/repository"
@@ -40,6 +39,16 @@
       },
       "additionalProperties": false,
       "description": "Package repositories, keyed by repository name."
+    },
+    "bundles": {
+      "type": "object",
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._-]*$": {
+          "$ref": "#/$defs/bundleRef"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Composed child bundles and their explicitly imported packages and environments."
     }
   },
   "$defs": {
@@ -265,6 +274,140 @@
       "items": {
         "$ref": "#/$defs/name"
       }
+    },
+    "bundleImport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "local_name": {
+          "type": "string",
+          "pattern": "^(|[A-Za-z0-9][A-Za-z0-9._-]*)$",
+          "description": "Optional parent-local name; empty defaults to name."
+        }
+      }
+    },
+    "bundleRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "local",
+            "git"
+          ],
+          "description": "Child bundle source type."
+        },
+        "path": {
+          "type": "string",
+          "description": "Bundle-relative path for a local child bundle."
+        },
+        "url": {
+          "type": "string",
+          "description": "Git repository URL for a child bundle."
+        },
+        "ref": {
+          "type": "string",
+          "description": "Git revision to check out; empty defaults to HEAD."
+        },
+        "packages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/bundleImport"
+          },
+          "description": "Child bundle-local packages to import."
+        },
+        "environments": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/bundleImport"
+          },
+          "description": "Child bundle-local build environments to import."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "local"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^$"
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "git"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^$"
+              }
+            }
+          }
+        }
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "packages"
+          ]
+        },
+        {
+          "required": [
+            "environments"
+          ]
+        }
+      ]
     }
   }
 }

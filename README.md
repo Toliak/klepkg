@@ -33,8 +33,8 @@ download it.
 - [Workflow](docs/workflow.md) — prerequisites, command lifecycle, execution
   model, repository locking, recovery, and cleanup
 - [Bundle and package format](docs/bundle-and-packages.md) — bundle files,
-  selections, targets, build environments, package metadata, outputs, and
-  dependency handoff
+  composed child bundles, selections, targets, build environments, package
+  metadata, outputs, and dependency handoff
 - [Configuration](docs/configuration.md) — `ARG.yaml`, `bundle-config.yaml`,
   expressions and wiring, `configure` modes, and secrets
 - [Wrapper](docs/wrapper.md) — `klepkgw`, `klepkgw.conf`, release assets,

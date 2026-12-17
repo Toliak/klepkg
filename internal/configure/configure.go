@@ -78,8 +78,13 @@ func Run(opts Options) error {
 			}
 			continue
 		}
+		if !hasExisting {
+			if inheritedValue, ok := defs.inherited[variable.ID]; ok && isExpression(inheritedValue) {
+				continue
+			}
+		}
 
-		current, source := currentValue(variable, existing, existingSecrets, answers)
+		current, source := currentValue(variable, existing, existingSecrets, answers, defs.inherited)
 		value := current
 		entered := false
 		if !opts.Defaults {
@@ -122,7 +127,14 @@ func Run(opts Options) error {
 
 	configFile := configPath(opts.Root)
 	secretFile := secretsPath(opts.Root)
-	if _, err := loader.ResolveConfiguration(defs.variables, nonSecret, secrets, configFile, secretFile); err != nil {
+	effective := map[string]string{}
+	for key, value := range defs.inherited {
+		effective[key] = value
+	}
+	for key, value := range nonSecret {
+		effective[key] = value
+	}
+	if _, err := loader.ResolveConfiguration(defs.variables, effective, secrets, configFile, secretFile); err != nil {
 		return err
 	}
 

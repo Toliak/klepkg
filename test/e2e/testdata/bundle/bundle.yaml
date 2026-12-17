@@ -11,6 +11,12 @@ build_environments:
     base:
       package: image-base
       source_environment: alpine-amd64
+  composed-amd64:
+    build_platform: linux/amd64
+    family: alpine
+    base:
+      package: composed-seed
+      source_environment: composed-env
 repositories:
   local:
     type: local
@@ -23,9 +29,12 @@ repositories:
       - name: image-base
       - name: derived-app
         environments: [derived-amd64]
+      - name: composed-app
+        environments: [composed-amd64]
   extra:
     type: local
     path: extra
+    environments: [alpine-amd64]
     rename_dependencies:
       middle: extra-middle
     packages:
@@ -33,3 +42,13 @@ repositories:
         local_name: extra-middle
       - name: aliasapp
         local_name: aliased-app
+bundles:
+  composed-child:
+    type: local
+    path: composed-child
+    packages:
+      - name: seed-image
+        local_name: composed-seed
+    environments:
+      - name: seed-amd64
+        local_name: composed-env

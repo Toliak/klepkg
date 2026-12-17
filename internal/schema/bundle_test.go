@@ -264,3 +264,36 @@ func TestBundleSchemaCoversModelFields(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateBundleCompositionSchema(t *testing.T) {
+	valid := validBundle() + `bundles:
+  base:
+    type: local
+    path: base
+    packages:
+      - name: image-base
+        local_name: base-image
+    environments:
+      - name: seed
+  remote:
+    type: git
+    url: https://example.invalid/base.git
+    ref: main
+    packages:
+      - name: lib
+`
+	if err := ValidateBundle("bundle.yaml", []byte(valid)); err != nil {
+		t.Fatalf("valid composed bundle rejected: %v", err)
+	}
+	invalid := []string{
+		validBundle() + "bundles:\n  base:\n    type: local\n    path: base\n    packages: []\n",
+		validBundle() + "bundles:\n  base:\n    type: local\n    path: base\n",
+		validBundle() + "bundles:\n  base:\n    type: local\n    path: base\n    url: https://example.invalid\n    packages:\n      - name: x\n",
+		validBundle() + "bundles:\n  base:\n    type: git\n    url: https://example.invalid/x.git\n    packages:\n      - name: x\n        local_name: ../bad\n",
+	}
+	for _, body := range invalid {
+		if err := ValidateBundle("bundle.yaml", []byte(body)); err == nil {
+			t.Errorf("expected invalid composed bundle rejection:\n%s", body)
+		}
+	}
+}

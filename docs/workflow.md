@@ -39,14 +39,16 @@ supports SHA-1 and SHA-256 repositories.
 ## Lifecycle
 
 1. `./klepkgw klepkg:init` lazily acquires `.tool/klepkg` if needed and runs
-   `klepkg init`, which materializes the declared repositories under
-   `.packages/` and writes `repositories.lock`.
+   `klepkg init`, which materializes the declared repositories and composed
+   child bundles (recursively) under `.packages/` and writes the recursive
+   `repositories.lock`.
 2. `./klepkgw klepkg:configure` runs `klepkg configure` directly on the host. It
    reads package `ARG.yaml` definitions, updates non-secret values in
    `bundle-config.yaml`, and writes `.bundle/config.secrets` when secret values
    are provided. Initialization does not create configuration automatically.
-3. `./klepkgw klepkg:check` validates the bundle offline on the host with no
-   Podman, writes, or validation-time network access.
+3. `./klepkgw klepkg:check` validates the composed bundle offline on the host
+   with no Podman, writes, or validation-time network access. Nested bundles and
+   repositories must already be initialized and locked.
 4. `./klepkgw klepkg:generate` runs the same validation and writes
    `generated/Makefile` and `generated/klepkg-build.sh` atomically. A failed
    generation leaves the previous Makefile untouched.
@@ -60,9 +62,10 @@ supports SHA-1 and SHA-256 repositories.
    allowed. Mixed environments can build in one invocation.
 6. `./klepkgw bundle:clean` removes `build/`, `out/`, and `generated/`.
 
-`check` and `generate` share one loader and resolver. `check` is read-only;
-`generate` validates and renders the same resolved plan. Both are offline and
-Podman-free once the tool is installed.
+`check` and `generate` share one composed loader and resolver. `check` is
+read-only; `generate` validates and renders the same resolved plan. Both are
+offline and Podman-free once the tool is installed; child bundles and nested
+repositories come from the initialized workspace and recursive lock.
 
 Any `klepkg:*` command may download the tool when `.tool/klepkg` is missing or
 does not match `klepkgw.conf`. Once installed and verified, later `klepkg:`
@@ -91,9 +94,11 @@ commit and do not follow moved refs. Refresh the lock explicitly with:
 ./klepkgw klepkg:init --update
 ```
 
-`bundle.yaml` is not environment-overridable. For a fully offline development
-run of `./klepkgw klepkg:init`, point the `repositories` section at a local git
-checkout with a `file://` URL (for example
+`bundle.yaml` is not environment-overridable. `--update` refreshes the entire
+recursive lock tree, while normal init honors all locked commits including
+nested child bundles and repositories. For a fully offline development run of
+`./klepkgw klepkg:init`, point the `repositories` (or composed `bundles`)
+section at a local git checkout with a `file://` URL (for example
 `url: file:///absolute/path/to/kle-oss-packages`); go-git serves `file://`
 repositories without a Git CLI. Keep such local-only changes out of commits.
 

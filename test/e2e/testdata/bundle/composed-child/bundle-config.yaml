@@ -1,0 +1,4 @@
+schema: 1
+values:
+  SEED_MARKER: composed-default
+  seed-image/MARKER: "${SEED_MARKER}"

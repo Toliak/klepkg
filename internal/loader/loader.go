@@ -31,10 +31,14 @@ type Bundle struct {
 	Config model.Bundle
 	Lock   model.LockFile
 
-	// ConfigValues and SecretValues hold raw values from bundle-config.yaml and
-	// the ignored secrets file. Secret values are never included in diagnostics.
+	// ConfigValues and SecretValues hold raw values from the root
+	// bundle-config.yaml and the ignored root secrets file. Secret values are
+	// never included in diagnostics.
 	ConfigValues map[string]string
 	SecretValues map[string]string
+
+	// Composition holds the flattened result of resolving nested bundles.
+	Composition *Composition
 }
 
 // LoadDeclarative strictly decodes and validates the human-authored
@@ -52,7 +56,10 @@ func LoadDeclarative(root string) (*Bundle, error) {
 	if err := validateRepositoryRefs(b.Config.Repositories, bundlePath); err != nil {
 		return nil, err
 	}
-	if err := validatePackageSelections(b.Config.Repositories, bundlePath); err != nil {
+	if err := validateBundleRefs(b.Config.Bundles, bundlePath); err != nil {
+		return nil, err
+	}
+	if err := validatePackageSelections(b.Config.Repositories, b.Config.Bundles, bundlePath); err != nil {
 		return nil, err
 	}
 	return b, nil
@@ -76,7 +83,7 @@ func validateRepositoryRefs(repos map[string]model.Repository, bundlePath string
 	return nil
 }
 
-func validatePackageSelections(repos map[string]model.Repository, bundlePath string) error {
+func validatePackageSelections(repos map[string]model.Repository, bundles map[string]model.BundleRef, bundlePath string) error {
 	localOwners := map[string]string{}
 	repoNames := make([]string, 0, len(repos))
 	for name := range repos {
@@ -102,6 +109,30 @@ func validatePackageSelections(repos map[string]model.Repository, bundlePath str
 			localOwners[local] = source
 		}
 	}
+	bundleNames := make([]string, 0, len(bundles))
+	for name := range bundles {
+		bundleNames = append(bundleNames, name)
+	}
+	sort.Strings(bundleNames)
+	for _, bundleName := range bundleNames {
+		ref := bundles[bundleName]
+		seenPackages := map[string]bool{}
+		for _, imp := range ref.Packages {
+			if seenPackages[imp.Name] {
+				return fmt.Errorf("%s: bundle %q: duplicate package import %q", bundlePath, bundleName, imp.Name)
+			}
+			seenPackages[imp.Name] = true
+			local := imp.LocalName
+			if local == "" {
+				local = imp.Name
+			}
+			source := bundleName + ":" + imp.Name
+			if prev, ok := localOwners[local]; ok {
+				return fmt.Errorf("%s: local package name %q collides between %q and %q", bundlePath, local, prev, source)
+			}
+			localOwners[local] = source
+		}
+	}
 	for _, repoName := range repoNames {
 		repo := repos[repoName]
 		if err := validateRenameTargets(bundlePath, fmt.Sprintf("repository %q", repoName), repo.RenameDependencies, localOwners); err != nil {
@@ -111,6 +142,40 @@ func validatePackageSelections(repos map[string]model.Repository, bundlePath str
 			if err := validateRenameTargets(bundlePath, fmt.Sprintf("repository %q package %q", repoName, pkg.Name), pkg.RenameDependencies, localOwners); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func validateBundleRefs(bundles map[string]model.BundleRef, bundlePath string) error {
+	names := make([]string, 0, len(bundles))
+	for name := range bundles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		ref := bundles[name]
+		if !ValidName(name) {
+			return fmt.Errorf("%s: invalid bundle name %q", bundlePath, name)
+		}
+		switch ref.Type {
+		case repository.TypeLocal:
+			if ref.Path == "" {
+				return fmt.Errorf("%s: bundle %q is missing path", bundlePath, name)
+			}
+		case repository.TypeGit:
+			if err := repository.ValidateRef(repository.NormalizeRef(ref.Ref)); err != nil {
+				return fmt.Errorf("%s: bundle %q: %w", bundlePath, name, err)
+			}
+		default:
+			return fmt.Errorf("%s: bundle %q has invalid type %q", bundlePath, name, ref.Type)
+		}
+		seenEnvs := map[string]bool{}
+		for _, imp := range ref.Environments {
+			if seenEnvs[imp.Name] {
+				return fmt.Errorf("%s: bundle %q: duplicate environment import %q", bundlePath, name, imp.Name)
+			}
+			seenEnvs[imp.Name] = true
 		}
 	}
 	return nil
@@ -148,6 +213,11 @@ func Load(root string) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	composition, err := LoadComposition(b)
+	if err != nil {
+		return nil, err
+	}
+	b.Composition = composition
 	return b, nil
 }
 

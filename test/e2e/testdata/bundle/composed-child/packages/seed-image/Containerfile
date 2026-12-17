@@ -1,0 +1,4 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS rootfs
+ARG MARKER=default-marker
+RUN printf '%s\n' "${MARKER}" > /etc/klepkg-composed-marker

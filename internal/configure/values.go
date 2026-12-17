@@ -79,7 +79,7 @@ func envValue(variable model.Variable) (string, bool) {
 	return "", false
 }
 
-func currentValue(variable model.Variable, existing, existingSecrets, answers map[string]string) (string, string) {
+func currentValue(variable model.Variable, existing, existingSecrets, answers, inherited map[string]string) (string, string) {
 	if value, ok := existing[variable.ID]; ok {
 		return value, "existing"
 	}
@@ -91,6 +91,9 @@ func currentValue(variable model.Variable, existing, existingSecrets, answers ma
 	}
 	if value, ok := envValue(variable); ok {
 		return value, "env"
+	}
+	if value, ok := inherited[variable.ID]; ok {
+		return value, "inherited"
 	}
 	return variable.Default, "default"
 }

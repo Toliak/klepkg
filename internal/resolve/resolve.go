@@ -15,7 +15,7 @@ type resolver struct {
 	bundle *loader.Bundle
 
 	packageRefs []packageRef
-	entries     map[packageRef]model.BundlePackage
+	composed    map[packageRef]loader.ComposedPackage
 	localNames  map[packageRef]string
 	byLocal     map[string]packageRef
 	infos       map[packageRef]*model.PackageInfo
@@ -82,35 +82,31 @@ func (r *resolver) build() (*model.Plan, error) {
 		DefaultTarget: r.bundle.Config.DefaultTarget,
 		Nodes:         nodes,
 		Order:         order,
+		PrereqFiles:   append([]string(nil), r.bundle.Composition.SourceFiles...),
 	}, nil
 }
 
 func (r *resolver) collectPackages() error {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
-	repoNames := make([]string, 0, len(r.bundle.Config.Repositories))
-	for name := range r.bundle.Config.Repositories {
-		repoNames = append(repoNames, name)
+	if r.bundle.Composition == nil {
+		return fmt.Errorf("%s: bundle composition is not loaded", bundlePath)
 	}
-	sort.Strings(repoNames)
-	r.entries = map[packageRef]model.BundlePackage{}
+	r.composed = map[packageRef]loader.ComposedPackage{}
 	r.localNames = map[packageRef]string{}
 	r.byLocal = map[string]packageRef{}
-	for _, repoName := range repoNames {
-		repo := r.bundle.Config.Repositories[repoName]
-		for _, entry := range repo.Packages {
-			ref := packageRef{Repository: repoName, Package: entry.Name}
-			local := entry.LocalName
-			if local == "" {
-				local = entry.Name
-			}
-			if prev, ok := r.byLocal[local]; ok {
-				return fmt.Errorf("%s: local package name %q collides between %q and %q", bundlePath, local, prev.String(), ref.String())
-			}
-			r.packageRefs = append(r.packageRefs, ref)
-			r.entries[ref] = entry
-			r.localNames[ref] = local
-			r.byLocal[local] = ref
+	for _, pkg := range r.bundle.Composition.Packages {
+		ref := packageRef{Repository: pkg.Repository, Package: pkg.Package}
+		if _, exists := r.composed[ref]; exists {
+			return fmt.Errorf("%s: package source %q is imported more than once", bundlePath, ref.String())
 		}
+		local := pkg.LocalName
+		if prev, ok := r.byLocal[local]; ok {
+			return fmt.Errorf("%s: local package name %q collides between %q and %q", bundlePath, local, prev.String(), ref.String())
+		}
+		r.packageRefs = append(r.packageRefs, ref)
+		r.composed[ref] = pkg
+		r.localNames[ref] = local
+		r.byLocal[local] = ref
 	}
 	if len(r.packageRefs) == 0 {
 		return fmt.Errorf("%s: packages must not be empty", bundlePath)
@@ -127,11 +123,7 @@ func (r *resolver) loadPackages() error {
 	r.args = make(map[packageRef]*model.ArgFile, len(r.packageRefs))
 	r.dirs = make(map[packageRef]string, len(r.packageRefs))
 	for _, ref := range r.packageRefs {
-		repoDir, err := r.bundle.RepositoryPath(ref.Repository)
-		if err != nil {
-			return fmt.Errorf("%s: selected package %q: %w", bundlePath, ref.String(), err)
-		}
-		pkgDir := filepath.Join(repoDir, ref.Package)
+		pkgDir := r.composed[ref].Dir
 		info, err := loader.LoadPackageInfo(pkgDir, ref.Package)
 		if err != nil {
 			return fmt.Errorf("%s: selected package %q: %w", bundlePath, ref.String(), err)
@@ -172,7 +164,7 @@ func (r *resolver) loadConfiguration() error {
 	}
 	configPath := filepath.Join(r.bundle.Root, loader.BundleConfigFileName)
 	secretsPath := filepath.Join(r.bundle.Root, loader.BundleStateDir, loader.ConfigSecretsFileName)
-	rc, err := loader.ResolveConfiguration(definitions, r.bundle.ConfigValues, r.bundle.SecretValues, configPath, secretsPath)
+	rc, err := loader.ResolveConfigurationEntries(definitions, r.bundle.Composition.ConfigEntries, r.bundle.SecretValues, configPath, secretsPath)
 	if err != nil {
 		return err
 	}
@@ -182,41 +174,48 @@ func (r *resolver) loadConfiguration() error {
 
 func (r *resolver) validateBuildEnvironments() (map[string]model.BuildEnvironment, []string, error) {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
-	envs := make(map[string]model.BuildEnvironment, len(r.bundle.Config.BuildEnvironments))
-	order := make([]string, 0, len(r.bundle.Config.BuildEnvironments))
-	for _, name := range sortedEnvNames(r.bundle.Config.BuildEnvironments) {
-		env := r.bundle.Config.BuildEnvironments[name]
+	envs := make(map[string]model.BuildEnvironment, len(r.bundle.Composition.Environments))
+	order := make([]string, 0, len(r.bundle.Composition.Environments))
+	names := sortedEnvNamesComposed(r.bundle.Composition.Environments)
+	for _, name := range names {
+		comp := r.bundle.Composition.Environments[name]
 		if !loader.ValidName(name) {
 			return nil, nil, fmt.Errorf("%s: invalid build environment name %q", bundlePath, name)
 		}
+		env := model.BuildEnvironment{
+			BuildPlatform: comp.BuildPlatform,
+			Family:        comp.Family,
+			BaseImage:     comp.BaseImage,
+			Base:          comp.Base,
+		}
 		env.BuildPlatform = strings.TrimSpace(env.BuildPlatform)
 		if _, err := model.ParsePlatform(env.BuildPlatform); err != nil {
-			return nil, nil, fmt.Errorf("%s: build environment %q build_platform: %w", bundlePath, name, err)
+			return nil, nil, fmt.Errorf("%s: build environment %q build_platform: %w", comp.SourcePath, name, err)
 		}
 		env.Family = strings.TrimSpace(env.Family)
 		if !loader.ValidName(env.Family) {
-			return nil, nil, fmt.Errorf("%s: build environment %q has invalid family %q", bundlePath, name, env.Family)
+			return nil, nil, fmt.Errorf("%s: build environment %q has invalid family %q", comp.SourcePath, name, env.Family)
 		}
 		if env.Base.IsPresent() {
 			if strings.TrimSpace(env.BaseImage) != "" {
-				return nil, nil, fmt.Errorf("%s: build environment %q must set only one of base_image or base", bundlePath, name)
+				return nil, nil, fmt.Errorf("%s: build environment %q must set only one of base_image or base", comp.SourcePath, name)
 			}
 			base := env.Base.Value()
 			base.Package = strings.TrimSpace(base.Package)
 			base.SourceEnvironment = strings.TrimSpace(base.SourceEnvironment)
 			if !loader.ValidName(base.Package) || !loader.ValidName(base.SourceEnvironment) {
-				return nil, nil, fmt.Errorf("%s: build environment %q base has an invalid package or source_environment", bundlePath, name)
+				return nil, nil, fmt.Errorf("%s: build environment %q base has an invalid package or source_environment", comp.SourcePath, name)
 			}
 			env.Base = optional.Some(base)
 			env.BaseImage = ""
 		} else {
 			baseImage, err := r.config.Expand(env.BaseImage)
 			if err != nil {
-				return nil, nil, fmt.Errorf("%s: build environment %q base_image: %w", bundlePath, name, err)
+				return nil, nil, fmt.Errorf("%s: build environment %q base_image: %w", comp.SourcePath, name, err)
 			}
 			baseImage = strings.TrimSpace(baseImage)
 			if baseImage == "" {
-				return nil, nil, fmt.Errorf("%s: build environment %q is missing base_image", bundlePath, name)
+				return nil, nil, fmt.Errorf("%s: build environment %q is missing base_image", comp.SourcePath, name)
 			}
 			env.BaseImage = baseImage
 		}
@@ -228,29 +227,19 @@ func (r *resolver) validateBuildEnvironments() (map[string]model.BuildEnvironmen
 
 func (r *resolver) validatePackageEnvironments(envs map[string]model.BuildEnvironment) error {
 	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
-	r.allowedEnvs = make(map[packageRef]map[string]bool, len(r.packageRefs))
+	r.allowedEnvs = map[packageRef]map[string]bool{}
 	for _, ref := range r.packageRefs {
-		repo := r.bundle.Config.Repositories[ref.Repository]
-		entry := r.entries[ref]
-		var list []string
-		if entry.Environments != nil {
-			list = entry.Environments
-		} else if repo.Environments != nil {
-			list = repo.Environments
-		}
-		if list == nil {
+		cp := r.composed[ref]
+		if cp.AllowedEnvironments == nil {
 			continue
 		}
-		allowed := make(map[string]bool, len(list))
-		for i, name := range list {
+		allowed := make(map[string]bool, len(cp.AllowedEnvironments))
+		for _, name := range cp.AllowedEnvironments {
 			if !loader.ValidName(name) {
-				return fmt.Errorf("%s: package %q environment %d has invalid name %q", bundlePath, ref.String(), i+1, name)
+				return fmt.Errorf("%s: package %q has invalid environment name %q", bundlePath, ref.String(), name)
 			}
 			if _, ok := envs[name]; !ok {
 				return fmt.Errorf("%s: package %q environment %q is not defined in build_environments", bundlePath, ref.String(), name)
-			}
-			if allowed[name] {
-				return fmt.Errorf("%s: package %q lists environment %q more than once", bundlePath, ref.String(), name)
 			}
 			allowed[name] = true
 		}
@@ -619,11 +608,15 @@ func (r *resolver) selectDependencyNode(nodes map[string]*model.Node, consumer *
 }
 
 func (r *resolver) resolveDependency(consumer packageRef, depName string) (packageRef, error) {
+	cp := r.composed[consumer]
 	local := ""
-	if target, ok := r.entries[consumer].RenameDependencies[depName]; ok {
+	if target, ok := cp.RenameDependencies[depName]; ok {
+		if target == "" {
+			return packageRef{}, fmt.Errorf("dependency package %q resolves to a package that is not imported", depName)
+		}
 		local = target
-	} else if target, ok := r.bundle.Config.Repositories[consumer.Repository].RenameDependencies[depName]; ok {
-		local = target
+	} else if cp.Scoped {
+		return packageRef{}, fmt.Errorf("dependency package %q resolves to local package %q, which is not imported", depName, depName)
 	} else {
 		local = depName
 	}
@@ -666,6 +659,15 @@ func containsString(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func sortedEnvNamesComposed(envs map[string]loader.ComposedEnvironment) []string {
+	names := make([]string, 0, len(envs))
+	for name := range envs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func sortedEnvNames(envs map[string]model.BuildEnvironment) []string {

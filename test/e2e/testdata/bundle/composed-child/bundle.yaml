@@ -1,0 +1,14 @@
+schema: 1
+default_target: linux/amd64
+build_environments:
+  seed-amd64:
+    build_platform: linux/amd64
+    family: alpine
+    base_image: docker.io/library/alpine:3.24
+repositories:
+  packages:
+    type: local
+    path: packages
+    environments: [seed-amd64]
+    packages:
+      - name: seed-image

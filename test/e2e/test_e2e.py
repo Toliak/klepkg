@@ -112,7 +112,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert "raw-custom" in config_text, config_text
 
     checked = run(root, [str(klepkg_bin), "check"])
-    assert "12 build node(s)" in checked.stdout, checked.stdout
+    assert "14 build node(s)" in checked.stdout, checked.stdout
 
     generated = root / "generated" / "Makefile"
     helper = root / "generated" / "klepkg-build.sh"
@@ -127,6 +127,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert b"--build-context" in first_helper
     assert b"--output" in first_helper
     assert b"--arg 'LABEL=fixture-label'" in first
+    assert b"--arg 'MARKER=composed-parent'" in first
     assert b"--arg 'LABEL=middle-label'" in first
     assert b"--arg 'FORMATTED=fixture-label-formatted'" in first
     assert b"--arg 'CUSTOM_CHOICE=raw-custom'" in first
@@ -153,6 +154,9 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         read_text(root / "out/linux-amd64/derived-amd64/derived-app/data/derived.txt")
         == "derived\n"
     )
+    assert (root / "out/linux-amd64/composed-env/composed-seed/image.oci.tar").is_file()
+    composed = root / "out/linux-amd64/composed-amd64/composed-app/data/composed.txt"
+    assert read_text(composed) == "composed-parent\n"
 
     assert (
         read_text(root / "out/linux-amd64/alpine-amd64/base/data/data.txt") == "base\n"

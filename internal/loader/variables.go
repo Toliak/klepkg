@@ -2,7 +2,6 @@ package loader
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -73,49 +72,33 @@ type PackageArgs struct {
 }
 
 // LoadVariableDefinitions loads variable definitions from the ARG.yaml files of
-// all selected packages in deterministic order.
+// all packages in the composed bundle in deterministic order.
 func (b *Bundle) LoadVariableDefinitions() ([]model.Variable, error) {
-	repoNames := make([]string, 0, len(b.Config.Repositories))
-	for name := range b.Config.Repositories {
-		repoNames = append(repoNames, name)
+	if b.Composition == nil {
+		return nil, fmt.Errorf("bundle composition is not loaded")
 	}
-	sort.Strings(repoNames)
-
-	packages := make([]PackageArgs, 0)
-	for _, repoName := range repoNames {
-		repo := b.Config.Repositories[repoName]
-		repoDir, err := b.RepositoryPath(repoName)
+	names := make([]string, 0, len(b.Composition.Packages))
+	for name := range b.Composition.Packages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	packages := make([]PackageArgs, 0, len(names))
+	for _, local := range names {
+		pkg := b.Composition.Packages[local]
+		argFile, err := LoadArgFile(pkg.Dir)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("selected package %q: %w", pkg.Repository+":"+pkg.Package, err)
 		}
-		for _, selection := range repo.Packages {
-			local := selection.LocalName
-			if local == "" {
-				local = selection.Name
-			}
-			pkgDir := filepath.Join(repoDir, selection.Name)
-			st, err := os.Stat(pkgDir)
-			if err != nil {
-				return nil, fmt.Errorf("selected package %q: %w", repoName+":"+selection.Name, err)
-			}
-			if !st.IsDir() {
-				return nil, fmt.Errorf("selected package %q: %s is not a directory", repoName+":"+selection.Name, pkgDir)
-			}
-			argFile, err := LoadArgFile(pkgDir)
-			if err != nil {
-				return nil, fmt.Errorf("selected package %q: %w", repoName+":"+selection.Name, err)
-			}
-			args := map[string]model.ArgSpec{}
-			if argFile != nil {
-				args = argFile.Args
-			}
-			packages = append(packages, PackageArgs{
-				LocalName:  local,
-				Canonical:  repoName + ":" + selection.Name,
-				SourcePath: filepath.Join(pkgDir, "ARG.yaml"),
-				Args:       args,
-			})
+		args := map[string]model.ArgSpec{}
+		if argFile != nil {
+			args = argFile.Args
 		}
+		packages = append(packages, PackageArgs{
+			LocalName:  local,
+			Canonical:  pkg.Repository + ":" + pkg.Package,
+			SourcePath: filepath.Join(pkg.Dir, "ARG.yaml"),
+			Args:       args,
+		})
 	}
 	return BuildVariables(packages)
 }
@@ -251,6 +234,23 @@ func ResolveConfiguration(
 	configPath string,
 	secretsPath string,
 ) (*ResolvedConfiguration, error) {
+	keys := sortedKeys(configValues)
+	entries := make([]ConfigEntry, 0, len(keys))
+	for _, key := range keys {
+		entries = append(entries, ConfigEntry{Key: key, Value: configValues[key], SourcePath: configPath})
+	}
+	return ResolveConfigurationEntries(definitions, entries, secretValues, configPath, secretsPath)
+}
+
+// ResolveConfigurationEntries resolves configuration entries carrying their
+// originating file path.
+func ResolveConfigurationEntries(
+	definitions []model.Variable,
+	entries []ConfigEntry,
+	secretValues map[string]string,
+	configPath string,
+	secretsPath string,
+) (*ResolvedConfiguration, error) {
 	rc := &ResolvedConfiguration{
 		Definitions: definitions,
 		ByID:        make(map[string]model.Variable, len(definitions)),
@@ -265,26 +265,29 @@ func ResolveConfiguration(
 	}
 
 	sources := map[string]rawSource{}
-
-	configKeys := sortedKeys(configValues)
-	for _, key := range configKeys {
-		value := configValues[key]
+	for _, entry := range entries {
+		key := entry.Key
+		value := entry.Value
+		sourcePath := entry.SourcePath
+		if sourcePath == "" {
+			sourcePath = configPath
+		}
 		if strings.Contains(key, "/") {
 			def, ok := rc.ByID[key]
 			if !ok {
-				return nil, fmt.Errorf("%s: unknown variable %q", configPath, key)
+				return nil, fmt.Errorf("%s: unknown variable %q", sourcePath, key)
 			}
 			if def.Type == VarTypeSecret {
-				return nil, fmt.Errorf("%s: variable %q is secret and must not be stored in bundle-config.yaml", configPath, key)
+				return nil, fmt.Errorf("%s: variable %q is secret and must not be stored in bundle-config.yaml", sourcePath, key)
 			}
 			copyDef := def
-			sources[key] = rawSource{value: value, scope: "bundle", def: &copyDef, sourcePath: configPath}
+			sources[key] = rawSource{value: value, scope: "bundle", def: &copyDef, sourcePath: sourcePath}
 			continue
 		}
 		if !ValidName(key) {
-			return nil, fmt.Errorf("%s: invalid value name %q", configPath, key)
+			return nil, fmt.Errorf("%s: invalid value name %q", sourcePath, key)
 		}
-		sources[key] = rawSource{value: value, scope: "bundle", sourcePath: configPath}
+		sources[key] = rawSource{value: value, scope: "bundle", sourcePath: sourcePath}
 	}
 
 	secretKeys := sortedKeys(secretValues)

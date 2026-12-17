@@ -18,6 +18,26 @@ type Bundle struct {
 	DefaultTarget     string                      `yaml:"default_target"`
 	BuildEnvironments map[string]BuildEnvironment `yaml:"build_environments"`
 	Repositories      map[string]Repository       `yaml:"repositories"`
+	Bundles           map[string]BundleRef        `yaml:"bundles"`
+}
+
+type BundleRef struct {
+	Type         string                    `yaml:"type"`
+	Path         string                    `yaml:"path"`
+	URL          string                    `yaml:"url"`
+	Ref          string                    `yaml:"ref"`
+	Packages     []BundlePackageImport     `yaml:"packages"`
+	Environments []BundleEnvironmentImport `yaml:"environments"`
+}
+
+type BundlePackageImport struct {
+	Name      string `yaml:"name"`
+	LocalName string `yaml:"local_name"`
+}
+
+type BundleEnvironmentImport struct {
+	Name      string `yaml:"name"`
+	LocalName string `yaml:"local_name"`
 }
 
 type BuildEnvironment struct {
@@ -52,6 +72,15 @@ type BundlePackage struct {
 type LockFile struct {
 	Schema       int                         `yaml:"schema"`
 	Repositories map[string]LockedRepository `yaml:"repositories"`
+	Bundles      map[string]LockedBundle     `yaml:"bundles,omitempty"`
+}
+
+type LockedBundle struct {
+	Source       string                      `yaml:"source,omitempty"`
+	Ref          string                      `yaml:"ref,omitempty"`
+	Commit       string                      `yaml:"commit,omitempty"`
+	Repositories map[string]LockedRepository `yaml:"repositories,omitempty"`
+	Bundles      map[string]LockedBundle     `yaml:"bundles,omitempty"`
 }
 
 type LockedRepository struct {
@@ -137,6 +166,7 @@ type Plan struct {
 	DefaultTarget string
 	Nodes         map[string]*Node
 	Order         []string
+	PrereqFiles   []string
 }
 
 type Node struct {

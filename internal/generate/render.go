@@ -479,7 +479,11 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	}
 	b.WriteString("DEFAULT_TARGET := " + escapeMake(plan.DefaultTarget) + "\n")
 	b.WriteString("DEFAULT_TARGET_SLUG := " + escapeMake(defaultPlatform.Slug()) + "\n")
-	b.WriteString("CONFIG_PREREQ := $(wildcard bundle-config.yaml)\n")
+	prereqWords := []string{"bundle-config.yaml"}
+	for _, file := range plan.PrereqFiles {
+		prereqWords = append(prereqWords, escapeMake(file))
+	}
+	b.WriteString("CONFIG_PREREQ := $(wildcard " + strings.Join(prereqWords, " ") + ")\n")
 	b.WriteString("TARGET ?= $(DEFAULT_TARGET)\n")
 	b.WriteString("TARGET_SLUG = $(subst /,-,$(TARGET))\n")
 	b.WriteString("PACKAGE ?=\n")

@@ -274,3 +274,96 @@ func TestRunWithoutGitInPath(t *testing.T) {
 		t.Fatalf("origin HEAD = %s, want symbolic ref to %s", remoteHead.String(), want)
 	}
 }
+
+func commitPath(t *testing.T, r *git.Repository, dir, rel, content, message string) plumbing.Hash {
+	t.Helper()
+	writeTestFile(t, filepath.Join(dir, rel), content)
+	w, err := r.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	if _, err := w.Add(rel); err != nil {
+		t.Fatalf("add %s: %v", rel, err)
+	}
+	hash, err := w.Commit(message, &git.CommitOptions{
+		Author: &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+	})
+	if err != nil {
+		t.Fatalf("commit %s: %v", message, err)
+	}
+	return hash
+}
+
+func TestRunRecursivelyMaterializesComposedBundlesAndRepositories(t *testing.T) {
+	pkgSrc := t.TempDir()
+	pkgRepo := initRepo(t, pkgSrc)
+	pkgFirst := commitPath(t, pkgRepo, pkgSrc, "file.txt", "pkg one\n", "pkg one")
+
+	childSrc := t.TempDir()
+	childRepo := initRepo(t, childSrc)
+	childBundle := "schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  alpine:\n    build_platform: linux/amd64\n    family: alpine\n    base_image: img\nrepositories:\n  pkgs:\n    type: git\n    url: \"" + pkgSrc + "\"\n    ref: HEAD\n    packages:\n      - name: app\n"
+	childFirst := commitPath(t, childRepo, childSrc, "bundle.yaml", childBundle, "child bundle")
+	_ = childFirst
+
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
+		"schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  alpine:\n    build_platform: linux/amd64\n    family: alpine\n    base_image: img\nrepositories: {}\nbundles:\n  child:\n    type: git\n    url: \""+childSrc+"\"\n    ref: HEAD\n    packages:\n      - name: app\n        local_name: child-app\n")
+
+	if err := Run(root, false, io.Discard); err != nil {
+		t.Fatalf("initial recursive init: %v", err)
+	}
+	lock := readLock(t, root)
+	childLock, ok := lock.Bundles["child"]
+	if !ok || childLock.Commit == "" || childLock.Source != childSrc {
+		t.Fatalf("child bundle lock = %#v", childLock)
+	}
+	if got := childLock.Repositories["pkgs"].Commit; got != pkgFirst.String() {
+		t.Fatalf("nested repo lock = %s, want %s", got, pkgFirst.String())
+	}
+	childCheckout := filepath.Join(root, ".packages", ".klepkg", "bundles", "child", "root")
+	if _, err := os.Stat(filepath.Join(childCheckout, "bundle.yaml")); err != nil {
+		t.Fatalf("child checkout missing: %v", err)
+	}
+	nestedRepo := filepath.Join(root, ".packages", ".klepkg", "bundles", "child", "repos", "pkgs")
+	got, err := os.ReadFile(filepath.Join(nestedRepo, "file.txt"))
+	if err != nil || string(got) != "pkg one\n" {
+		t.Fatalf("nested checkout = %q, %v", got, err)
+	}
+
+	pkgSecond := commitPath(t, pkgRepo, pkgSrc, "file.txt", "pkg two\n", "pkg two")
+	if err := Run(root, false, io.Discard); err != nil {
+		t.Fatalf("locked recursive init: %v", err)
+	}
+	if got := readLock(t, root).Bundles["child"].Repositories["pkgs"].Commit; got != pkgFirst.String() {
+		t.Fatalf("locked init followed moved nested ref: %s", got)
+	}
+	if err := Run(root, true, io.Discard); err != nil {
+		t.Fatalf("recursive update: %v", err)
+	}
+	if got := readLock(t, root).Bundles["child"].Repositories["pkgs"].Commit; got != pkgSecond.String() {
+		t.Fatalf("update did not refresh nested repo: %s, want %s", got, pkgSecond.String())
+	}
+	got, err = os.ReadFile(filepath.Join(nestedRepo, "file.txt"))
+	if err != nil || string(got) != "pkg two\n" {
+		t.Fatalf("updated nested checkout = %q, %v", got, err)
+	}
+}
+
+func TestRunRejectsComposedBundleCycle(t *testing.T) {
+	aSrc := t.TempDir()
+	bSrc := t.TempDir()
+	aRepo := initRepo(t, aSrc)
+	bRepo := initRepo(t, bSrc)
+	commitPath(t, aRepo, aSrc, "bundle.yaml", "schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  env:\n    build_platform: linux/amd64\n    family: debian\n    base_image: img\nrepositories: {}\nbundles:\n  b:\n    type: git\n    url: \""+bSrc+"\"\n    ref: HEAD\n    packages:\n      - name: lib\n", "a")
+	commitPath(t, bRepo, bSrc, "bundle.yaml", "schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  env:\n    build_platform: linux/amd64\n    family: debian\n    base_image: img\nrepositories: {}\nbundles:\n  a:\n    type: git\n    url: \""+aSrc+"\"\n    ref: HEAD\n    packages:\n      - name: lib\n", "b")
+
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
+		"schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  env:\n    build_platform: linux/amd64\n    family: debian\n    base_image: img\nrepositories: {}\nbundles:\n  a:\n    type: git\n    url: \""+aSrc+"\"\n    ref: HEAD\n    packages:\n      - name: lib\n")
+	if err := Run(root, false, io.Discard); err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("expected composition cycle error, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "repositories.lock")); !os.IsNotExist(err) {
+		t.Fatalf("cycle failure should not write a lock, stat error = %v", err)
+	}
+}

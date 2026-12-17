@@ -61,6 +61,7 @@ Settled decisions:
 - [x] `check`: read-only, offline, no Podman, no writes.
 - [x] `generate`: run exactly the same validation, then emit the Makefile and build helper; offline, no Podman, no Make, no builds.
 - [x] `schema [bundle|info]`: print an embedded JSON Schema to stdout without reading bundle state.
+- [x] Support bundle composition via optional `bundles:` entries with explicit local/git child bundles and explicit package/environment imports (`name` + optional `local_name`), recursive `init`/lock/workspace materialization, flattened resolver remapping, inherited namespaced config defaults with parent overrides, cycle/collision/unresolved-reference errors, and offline initialized loading.
 - [x] Use temporary files plus atomic renames; a failed `generate` must leave the previous valid Makefile untouched.
 
 ## Wrapper

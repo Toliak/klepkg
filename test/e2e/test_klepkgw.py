@@ -495,6 +495,6 @@ def test_real_klepkg_check_through_wrapper(
         result = run_wrapper(bundle_root, "klepkg:check")
 
     assert result.returncode == 0, result.stderr
-    assert "12 build node(s)" in result.stdout
+    assert "14 build node(s)" in result.stdout
     installed = bundle_root / ".tool" / "klepkg"
     assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest
