@@ -193,14 +193,13 @@ actions separately. For remote URLs it verifies the asset against the
 per-architecture SHA-256 pins before execution and caches a matching
 `.tool/klepkg` without network access.
 
-When `KLEPKG_BASE_URL` is supplied through the environment with a `file://`
-scheme, the wrapper treats it as a trusted local development source: it
-re-fetches and atomically replaces `.tool/klepkg` on every invocation and does
-not check `KLEPKG_SHA256_*`. This lets a rebuilt local binary take effect
-without updating hashes. A `file://` URL that comes only from `klepkgw.conf`
-still requires normal SHA-256 verification, and committing a `file://` URL is
-never intended. `file://` requires `curl`. No `klepkg` command installs or
-updates the wrapper. Wrapper tests live in `test/e2e/test_klepkgw.py`.
+For local development, set `KLEPKG_FILE` through the environment to a binary
+path. The wrapper treats it as a trusted local source, copies it and atomically
+replaces `.tool/klepkg` on every invocation, and skips SHA-256 checks,
+architecture checks, and downloader prerequisites, so a rebuilt binary takes
+effect without updating hashes. A `KLEPKG_FILE` set only in `klepkgw.conf` is
+ignored. No `klepkg` command installs or updates the wrapper. Wrapper tests live
+in `test/e2e/test_klepkgw.py`.
 
 ## Development
 
@@ -227,15 +226,12 @@ make clean    # remove dist/ and coverage.out
 ```
 
 `make build` accepts `VERSION=...`. For a quick local wrapper test from a
-bundle checkout, build the asset named after the version and make it available
-to the wrapper without updating pins (amd64 example):
+bundle checkout, build the binary and point `KLEPKG_FILE` at it without updating
+pins:
 
 ```sh
-make -C ../klepkg build VERSION=test1
-cp ../klepkg/dist/klepkg ../klepkg/dist/klepkg-test1-linux-amd64
-KLEPKG_VERSION=test1 \
-KLEPKG_BASE_URL="file://$PWD/../klepkg/dist" \
-  ./klepkgw klepkg:check
+make -C ../klepkg build
+KLEPKG_FILE="$PWD/../klepkg/dist/klepkg" ./klepkgw klepkg:check
 ```
 
 The end-to-end suite is a black-box pytest
@@ -255,8 +251,8 @@ exports, a package-built base image, mixed build-environment selection,
 cross-environment dependencies, all-packages/TARGET=all builds, no-op rebuilds,
 target-specific rebuilds, and failed build cleanup.
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
-environment-supplied `file://` re-copying without checksum verification,
-committed `file://` checksum enforcement, dispatch, and
+environment-supplied `KLEPKG_FILE` re-copying without checksum verification,
+ignoring committed `KLEPKG_FILE`, dispatch, and
 `bundle:build`/`bundle:clean` without requiring Podman; the
 real-binary wrapper smoke test follows the same `KLEPKG_E2E=1` gating. The
 end-to-end fixture is skipped unless `KLEPKG_E2E=1` is set, and fails fast when

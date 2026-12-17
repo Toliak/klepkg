@@ -8,9 +8,9 @@ esac
 bundle_dir=$(CDPATH='' cd "$script_dir" && pwd)
 tool_dir="$bundle_dir/.tool"
 tool="$tool_dir/klepkg"
-env_base_url=
-if [ "${KLEPKG_BASE_URL+x}" = x ]; then
-  env_base_url=$KLEPKG_BASE_URL
+env_file=
+if [ "${KLEPKG_FILE+x}" = x ]; then
+  env_file=$KLEPKG_FILE
 fi
 
 die() {
@@ -35,15 +35,19 @@ verify_sha() {
 }
 
 ensure_tool() {
-  local_file=no
-  if [ -n "$env_base_url" ] && [ "$KLEPKG_BASE_URL" = "$env_base_url" ]; then
-    case $KLEPKG_BASE_URL in
-      file://*) local_file=yes ;;
-    esac
+  if [ -n "$env_file" ]; then
+    [ -f "$env_file" ] || die "KLEPKG_FILE is not a regular file: $env_file"
+    mkdir -p "$tool_dir"
+    tmp="$tool_dir/klepkg.tmp.$$"
+    rm -f "$tmp"
+    trap 'rm -f "$tmp"' EXIT HUP INT TERM
+    cp "$env_file" "$tmp" || die "failed to copy KLEPKG_FILE: $env_file"
+    chmod 0755 "$tmp"
+    mv -f "$tmp" "$tool"
+    trap - EXIT HUP INT TERM
+    return 0
   fi
-  if [ "$local_file" = no ]; then
-    command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify klepkg"
-  fi
+  command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify klepkg"
   uname_m=$(uname -m)
   case $uname_m in
     x86_64)
@@ -58,11 +62,9 @@ ensure_tool() {
       die "unsupported host architecture \"$uname_m\"; supported: x86_64, aarch64, arm64"
       ;;
   esac
-  if [ "$local_file" = no ]; then
-    [ -n "$expected" ] || die "no SHA-256 is configured for linux-$arch in klepkgw.conf"
-    if [ -x "$tool" ] && verify_sha "$expected" "$tool"; then
-      return 0
-    fi
+  [ -n "$expected" ] || die "no SHA-256 is configured for linux-$arch in klepkgw.conf"
+  if [ -x "$tool" ] && verify_sha "$expected" "$tool"; then
+    return 0
   fi
   if command -v curl >/dev/null 2>&1; then
     downloader=curl
@@ -73,13 +75,6 @@ ensure_tool() {
   fi
   asset="klepkg-$KLEPKG_VERSION-linux-$arch"
   url="$KLEPKG_BASE_URL/$asset"
-  if [ "$downloader" = wget ]; then
-    case $url in
-      file://*)
-        die "file:// base URL requires curl; wget does not support the file scheme"
-        ;;
-    esac
-  fi
   mkdir -p "$tool_dir"
   printf 'Downloading %s\n' "$asset"
   tmp="$tool_dir/klepkg.tmp.$$"
@@ -90,10 +85,8 @@ ensure_tool() {
   else
     wget -q -O "$tmp" "$url" || die "failed to download $url"
   fi
-  if [ "$local_file" = no ]; then
-    if ! printf '%s  %s\n' "$expected" "$tmp" | sha256sum -c -; then
-      die "checksum verification failed for $asset"
-    fi
+  if ! printf '%s  %s\n' "$expected" "$tmp" | sha256sum -c -; then
+    die "checksum verification failed for $asset"
   fi
   chmod 0755 "$tmp"
   mv -f "$tmp" "$tool"

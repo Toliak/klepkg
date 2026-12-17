@@ -83,6 +83,7 @@ def run_wrapper(
         "KLEPKG_BASE_URL",
         "KLEPKG_SHA256_AMD64",
         "KLEPKG_SHA256_ARM64",
+        "KLEPKG_FILE",
     ):
         merged.pop(key, None)
     if env is not None:
@@ -259,103 +260,87 @@ def test_environment_overrides_wrapper_config(tmp_path: Path) -> None:
     assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest
 
 
-def test_file_url_base_url_overrides_wrapper_config(tmp_path: Path) -> None:
-    arch = host_arch()
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    asset = dist / f"klepkg-test-linux-{arch}"
-    asset.write_bytes(FAKE_TOOL)
-    digest = hashlib.sha256(FAKE_TOOL).hexdigest()
+def test_klepkg_file_recopies_and_needs_no_download_prerequisites(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "klepkg-dev"
+    source.write_text("#!/bin/sh\nprintf 'version=one\\n'\n")
 
-    bundle = make_bundle(tmp_path, "file:///nonexistent", digest)
-    result = run_wrapper(
-        bundle,
-        "klepkg:check",
-        env={
-            "KLEPKG_BASE_URL": f"file://{dist}",
-            "KLEPKG_SHA256_AMD64": digest,
-            "KLEPKG_SHA256_ARM64": digest,
-        },
-    )
-
-    assert result.returncode == 0, result.stderr
-    installed = bundle / ".tool" / "klepkg"
-    assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest
-
-
-def test_file_url_recopies_without_checksum(tmp_path: Path) -> None:
-    arch = host_arch()
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    asset = dist / f"klepkg-test-linux-{arch}"
-    asset.write_text("#!/bin/sh\nprintf 'version=one\\n'\n")
-    asset.chmod(0o755)
-
-    bundle = make_bundle(tmp_path, f"file://{dist}", "0" * 64)
-    (bundle / "klepkgw.conf").write_text(
-        "KLEPKG_VERSION=${KLEPKG_VERSION:-test}\n"
-        "KLEPKG_BASE_URL=${KLEPKG_BASE_URL:-file:///nonexistent}\n"
-        "KLEPKG_SHA256_AMD64=\n"
-        "KLEPKG_SHA256_ARM64=\n"
-    )
-    env = {"KLEPKG_BASE_URL": f"file://{dist}"}
+    bin_dir = make_bin_dir(tmp_path, ("mkdir", "rm", "cp", "chmod", "mv"))
+    bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
+    env = {"KLEPKG_FILE": str(source), "PATH": str(bin_dir)}
 
     first = run_wrapper(bundle, "klepkg:check", env=env)
     assert first.returncode == 0, first.stderr
     assert "version=one\n" in first.stdout
+    installed = bundle / ".tool" / "klepkg"
+    assert installed.stat().st_mode & 0o111
 
-    asset.write_text("#!/bin/sh\nprintf 'version=two\\n'\n")
+    source.write_text("#!/bin/sh\nprintf 'version=two\\n'\n")
     second = run_wrapper(bundle, "klepkg:check", env=env)
     assert second.returncode == 0, second.stderr
     assert "version=two\n" in second.stdout
-    installed = bundle / ".tool" / "klepkg"
     assert installed.read_text() == "#!/bin/sh\nprintf 'version=two\\n'\n"
 
-    asset.unlink()
+    source.unlink()
     third = run_wrapper(bundle, "klepkg:check", env=env)
     assert third.returncode != 0
-    assert "failed to download" in third.stderr
+    assert "KLEPKG_FILE is not a regular file" in third.stderr
     assert "version=two" not in third.stdout
+    assert installed.read_text() == "#!/bin/sh\nprintf 'version=two\\n'\n"
 
 
-def test_committed_file_url_still_requires_checksum(tmp_path: Path) -> None:
-    arch = host_arch()
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    asset = dist / f"klepkg-test-linux-{arch}"
-    asset.write_bytes(FAKE_TOOL)
+def test_klepkg_file_overrides_base_url(tmp_path: Path) -> None:
+    source = tmp_path / "klepkg-dev"
+    source.write_text("#!/bin/sh\nprintf 'from-file\\n'\n")
 
-    bundle = make_bundle(tmp_path, f"file://{dist}", "0" * 64)
-    result = run_wrapper(bundle, "klepkg:check")
-
-    assert result.returncode != 0
-    assert "checksum verification failed" in result.stderr
-    assert not (bundle / ".tool" / "klepkg").exists()
-
-
-def test_file_url_requires_curl(tmp_path: Path) -> None:
-    digest = hashlib.sha256(FAKE_TOOL).hexdigest()
-
-    bin_dir = make_bin_dir(
-        tmp_path,
-        ("sha256sum", "uname", "mkdir", "rm", "chmod", "mv", "cp"),
-    )
-    log = tmp_path / "wget.log"
-    wget = bin_dir / "wget"
-    wget.write_text('#!/bin/sh\nprintf invoked >> "$WGET_LOG"\nexit 0\n')
-    wget.chmod(0o755)
-
-    bundle = make_bundle(tmp_path, "file:///nonexistent", digest)
+    bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
     result = run_wrapper(
         bundle,
         "klepkg:check",
-        env={"PATH": str(bin_dir), "WGET_LOG": str(log)},
+        env={
+            "KLEPKG_FILE": str(source),
+            "KLEPKG_BASE_URL": "http://127.0.0.1:1",
+        },
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "from-file\n" in result.stdout
+
+
+def test_missing_klepkg_file_fails_without_installing(tmp_path: Path) -> None:
+    bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
+    result = run_wrapper(
+        bundle,
+        "klepkg:check",
+        env={"KLEPKG_FILE": str(tmp_path / "missing")},
     )
 
     assert result.returncode != 0
-    assert "file:// base URL requires curl" in result.stderr
-    assert not log.exists()
+    assert "KLEPKG_FILE is not a regular file" in result.stderr
     assert not (bundle / ".tool").exists()
+
+
+def test_committed_klepkg_file_is_ignored(tmp_path: Path) -> None:
+    arch = host_arch()
+    http_root = tmp_path / "http"
+    http_root.mkdir()
+    asset = http_root / f"klepkg-test-linux-{arch}"
+    asset.write_bytes(FAKE_TOOL)
+    digest = hashlib.sha256(FAKE_TOOL).hexdigest()
+    source = tmp_path / "klepkg-dev"
+    source.write_text("#!/bin/sh\nprintf 'from-file\\n'\n")
+
+    with serve(http_root) as base_url:
+        bundle = make_bundle(tmp_path, base_url, digest)
+        with (bundle / "klepkgw.conf").open("a") as conf:
+            conf.write(f"KLEPKG_FILE=${{KLEPKG_FILE:-{source}}}\n")
+        result = run_wrapper(bundle, "klepkg:check")
+
+    assert result.returncode == 0, result.stderr
+    assert "from-file" not in result.stdout
+    installed = bundle / ".tool" / "klepkg"
+    assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest
 
 
 def test_bad_downloaded_hash_does_not_install(tmp_path: Path) -> None:
