@@ -13,6 +13,9 @@ func validInfo() string {
 	return `schema: 1
 name: app
 version: "1.0.0"
+outputs:
+  data:
+    path: /out/data
 build_dependencies:
   - package: lib
     allow_cross_environment: true
@@ -148,6 +151,9 @@ version: "1"
 			body: `schema: 1
 name: app
 version: "1"
+outputs:
+  data:
+    path: /out/data
 containerfiles: []
 `,
 			want: []string{"containerfiles"},
@@ -162,6 +168,9 @@ containerfiles: []
 			body: `schema: 1
 name: app
 version: "1"
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -175,6 +184,9 @@ containerfiles:
 			body: `schema: 1
 name: app
 version: "1"
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -182,6 +194,36 @@ containerfiles:
     build_platforms: []
 `,
 			want: []string{"build_platforms"},
+		},
+		{
+			name: "rootfs missing outputs",
+			body: `schema: 1
+name: app
+version: "1"
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`,
+			want: []string{`missing required property "outputs"`},
+		},
+		{
+			name: "removed archive mode",
+			body: `schema: 1
+name: app
+version: "1"
+outputs:
+  data:
+    path: /out/data
+    mode: archive
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`,
+			want: []string{"mode"},
 		},
 	}
 	for _, tc := range cases {

@@ -47,6 +47,9 @@ repositories: {}
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -164,6 +167,9 @@ name: app
 version: 1.0.0
 build_dependencies:
   - package: lib
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -173,6 +179,9 @@ containerfiles:
 	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
 name: lib
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -222,6 +231,9 @@ name: app
 version: 1.0.0
 build_dependencies:
   - package: lib
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -233,6 +245,9 @@ name: lib
 version: 1.0.0
 build_dependencies:
   - package: app
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -269,6 +284,9 @@ version: 1.0.0
 build_dependencies:
   - package: lib
     outputs: [missing]
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -278,6 +296,9 @@ containerfiles:
 	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
 name: lib
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -342,6 +363,9 @@ repositories:
 	info := `schema: 1
 name: %s
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -358,6 +382,9 @@ name: `+name+`
 version: 1.0.0
 build_dependencies:
   - package: libsomething
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -526,6 +553,9 @@ repositories:
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -599,6 +629,9 @@ name: app
 version: 1.0.0
 build_dependencies:
   - package: lib
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -608,6 +641,9 @@ containerfiles:
 	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
 name: lib
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -625,6 +661,9 @@ func TestExplicitContainerfileSelectionPerVariant(t *testing.T) {
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: native.Containerfile
     family: debian
@@ -718,6 +757,9 @@ containerfiles:
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -796,6 +838,9 @@ containerfiles:
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -845,6 +890,9 @@ containerfiles:
 	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
 name: app
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -932,6 +980,9 @@ version: 1.0.0
 build_dependencies:
   - package: base
     outputs: [image]
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -983,6 +1034,9 @@ version: 1.0.0
 build_dependencies:
   - package: lib
     allow_cross_environment: true
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -1032,6 +1086,9 @@ repositories:
 	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
 name: lib
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -1044,6 +1101,9 @@ name: app
 version: 1.0.0
 build_dependencies:
   - package: lib
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -1079,6 +1139,9 @@ repositories:
 	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
 name: lib
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -1092,6 +1155,9 @@ version: 1.0.0
 build_dependencies:
   - package: lib
     allow_cross_environment: true
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -1139,6 +1205,9 @@ repositories:
 	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
 name: lib
 version: 1.0.0
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -1152,6 +1221,9 @@ version: 1.0.0
 build_dependencies:
   - package: lib
     allow_cross_environment: true
+outputs:
+  data:
+    path: /out/data
 containerfiles:
   - file: Containerfile
     family: debian
@@ -1216,4 +1288,72 @@ containerfiles:
 `)
 	writeFile(t, root, "packages/base-image/Containerfile", "FROM scratch\n")
 	assertPlanError(t, root, `package "local:base-image" is not allowed in source environment "seed"`)
+}
+
+func TestOutputPlaceholdersExpandPerNodeAndIntoDependencies(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+repositories:
+  local:
+    type: local
+    path: packages
+    packages:
+      - name: app
+      - name: lib
+`)
+	writeFile(t, root, "packages/lib/INFO.yaml", `schema: 1
+name: lib
+version: 1.0.0
+outputs:
+  data:
+    path: /out/lib-${KLEPKG_ARTIFACT_ARCH}.txt
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64, linux/arm64]
+    build_platforms: [linux/amd64]
+`)
+	writeFile(t, root, "packages/lib/Containerfile", "FROM scratch\n")
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+build_dependencies:
+  - package: lib
+outputs:
+  data:
+    path: /out/${KLEPKG_ARTIFACT_ARCH}/app.txt
+    filename: app-${KLEPKG_ARTIFACT_ARCH}.txt
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64, linux/arm64]
+    build_platforms: [linux/amd64]
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	amd64 := plan.Nodes[model.NodeID("local", "app", "linux/amd64", "debian-amd64")]
+	arm64 := plan.Nodes[model.NodeID("local", "app", "linux/arm64", "debian-amd64")]
+	if amd64 == nil || arm64 == nil {
+		t.Fatalf("missing nodes: %#v", plan.Nodes)
+	}
+	if got := amd64.Outputs["data"]; got.Path != "/out/amd64/app.txt" || got.Filename != "app-amd64.txt" {
+		t.Fatalf("amd64 output = %#v", got)
+	}
+	if got := arm64.Outputs["data"]; got.Path != "/out/arm64/app.txt" || got.Filename != "app-arm64.txt" {
+		t.Fatalf("arm64 output = %#v", got)
+	}
+	if len(amd64.Dependencies) != 1 || amd64.Dependencies[0].Filename != "lib-amd64.txt" {
+		t.Fatalf("amd64 dependency = %#v", amd64.Dependencies)
+	}
+	if len(arm64.Dependencies) != 1 || arm64.Dependencies[0].Filename != "lib-arm64.txt" {
+		t.Fatalf("arm64 dependency = %#v", arm64.Dependencies)
+	}
 }

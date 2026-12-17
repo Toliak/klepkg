@@ -83,13 +83,15 @@ Containerfiles, and optional `overlay/`. `INFO.yaml` requires explicit
 Containerfile selection are derived from those entries; overlapping Cartesian
 entries for the same `(family, artifact_platform, build_platform)` are errors.
 `output_type` is `rootfs` (default) or `image`. Rootfs packages must end in an
-artifact-only stage because builds use local Podman `--output`; outputs are
-normally deterministic `.tar.zst` archives, or `mode: raw` byte-identical files.
-When `outputs` is omitted, one implicit output named after the package is
-published: the complete exported rootfs archive, or one OCI image archive.
-Image packages declare exactly one `mode: image` output and require the target
-artifact platform to equal the selected build platform; the build saves an OCI
-archive under `out/` for use as a package-built base image.
+artifact-only stage because builds use local Podman `--output`; they must declare
+explicit single-file `outputs` (`mode: raw`, the default) produced by the
+Containerfile. Output `path` and `filename` support reserved
+`${KLEPKG_BUILD_*}` and `${KLEPKG_ARTIFACT_*}` placeholders expanded per node.
+The tool publishes those files byte-identically and creates no archives on the
+host; recipes that need archives create them inside the Containerfile. Image
+packages declare or imply exactly one `mode: image` output and require the
+target artifact platform to equal the selected build platform; the build saves
+an OCI archive under `out/` for use as a package-built base image.
 
 Recipes receive both `KLEPKG_BUILD_PLATFORM`/`KLEPKG_BUILD_OS`/`KLEPKG_BUILD_ARCH`
 (and variant) and `KLEPKG_ARTIFACT_PLATFORM`/`KLEPKG_ARTIFACT_OS`/`KLEPKG_ARTIFACT_ARCH`
@@ -105,8 +107,8 @@ environments in one invocation. Build paths are
 Dependency packages are passed as named Podman build contexts
 `deps_<dependency-name>=out/<target-slug>/<build-environment>/<local-package>/`. The package Containerfile
 consumes them with `COPY --from=deps_<dependency-name>` or `RUN --mount=...`;
-archive artifacts remain `.tar.zst` files and raw artifacts remain files. The
-tool does not copy or pre-extract dependency trees. Dependencies keep the same
+artifacts are files at `<artifact>/<filename>`. The tool does not copy or
+pre-extract dependency trees. Dependencies keep the same
 artifact target and build platform and prefer the consumer's environment;
 another allowed environment is used only when the dependency opts in with
 `allow_cross_environment: true`.
@@ -178,8 +180,8 @@ when not already configured; `KLEPKG_<ARG>` is also accepted.
 `klepkg generate` writes `generated/Makefile` and its deterministic sibling
 `generated/klepkg-build.sh`. The Makefile contains the resolved graph, stamp
 prerequisites, and per-node build invocations; the helper owns cleanup,
-Podman invocation, output validation, packaging, manifest generation, and
-atomic publication. Both files execute without `klepkg`.
+Podman invocation, output validation, file copying, manifest generation, and
+atomic publication. No archiving is performed on the host. Both files execute without `klepkg`.
 
 ## Wrapper
 
@@ -203,8 +205,9 @@ updates the wrapper. Wrapper tests live in `test/e2e/test_klepkgw.py`.
 ## Development
 
 Requirements: Go (see `go.mod`), a POSIX shell, coreutils, `sha256sum`, `curl`
-or `wget`, Make, local Podman supporting `--build-context` and `--output`, GNU
-tar with zstd support, zstd, and for the end-to-end suite `uv` with Python 3.13.
+or `wget`, Make, local Podman supporting `--build-context` and `--output`, and
+for the end-to-end suite `uv` with Python 3.13. No host archive tools are
+required; packages create archives inside their Containerfile.
 No Git CLI is required: repository materialization uses pure-Go go-git v6 and
 supports SHA-1 and SHA-256 repositories.
 

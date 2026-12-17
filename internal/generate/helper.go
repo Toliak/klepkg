@@ -370,26 +370,9 @@ while [ "$i" -le "$art_count" ]; do
 		hash=$(sha256sum "$pubtmp/$artifact_rel")
 		hash=${hash%% *}
 		;;
-	archive)
-		if [ -n "$artifact_path" ]; then
-			src="$export_dir/${artifact_path#/}"
-		else
-			src="$export_dir"
-		fi
-		[ -e "$src" ] || die "missing declared archive output: $artifact_name"
-		tarball="$tmp/$artifact_name.tar"
-		if [ -d "$src" ]; then
-			tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$src" -cf "$tarball" .
-		else
-			tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$(dirname "$src")" -cf "$tarball" "$(basename "$src")"
-		fi
-		mkdir -p "$pubtmp/$(dirname "$artifact_rel")"
-		zstd -q -19 -f -o "$pubtmp/$artifact_rel" "$tarball"
-		hash=$(sha256sum "$pubtmp/$artifact_rel")
-		hash=${hash%% *}
-		;;
 	raw)
-		[ -f "$src" ] || die "missing declared raw output: $artifact_name"
+		[ -e "$src" ] || die "missing declared output: $artifact_name"
+		[ -f "$src" ] || die "declared output is not a file: $artifact_name"
 		mkdir -p "$pubtmp/$(dirname "$artifact_rel")"
 		cp "$src" "$pubtmp/$artifact_rel"
 		hash=$(sha256sum "$pubtmp/$artifact_rel")

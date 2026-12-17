@@ -1,6 +1,6 @@
 # klepkg TODO
 
-Status: initial implementation complete, including bundle-local package naming, artifact-only rootfs builds, image outputs, package-built base images, cross-compiled artifact targets with reusable build environments, package/repository environment allowlists, cross-environment dependency opt-in, mixed-environment generation, explicit Containerfile selectors, implicit whole-rootfs outputs, all-packages builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `../DETAILS.md` §16; implementation details are summarized in §17.
+Status: initial implementation complete, including bundle-local package naming, artifact-only rootfs builds, image outputs, package-built base images, cross-compiled artifact targets with reusable build environments, package/repository environment allowlists, cross-environment dependency opt-in, mixed-environment generation, explicit Containerfile selectors, explicit single-file rootfs outputs with reserved target-variable placeholders, recipe-created archives, all-packages builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `../DETAILS.md` §16; implementation details are summarized in §17.
 
 Settled decisions:
 
@@ -93,7 +93,7 @@ Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<A
 - [x] Generate compact per-node Makefile invocations and a deterministic generated shell helper; rootfs builds use artifact-only final Containerfile stages with local Podman `--build-context`, `--output type=local,dest=...`, `--build-arg BASE_IMAGE=...`, and target platform; image builds publish an OCI archive and consuming nodes load it for `BASE_IMAGE`.
 - [x] Select environments per package/target from allowlists and the host platform, supporting mixed-environment invocation and explicit allowed `BUILD_ENVIRONMENT` overrides.
 - [x] Support optional `PACKAGE` (all packages for `TARGET`), `TARGET=all`, and `PACKAGE=<name> TARGET=all` via generated stamp selection with explicit unknown-selection errors.
-- [x] Generate flattened `build/<target-slug>/<build-environment>/<local-package>/` and matching `out/` paths, `.tar.zst` creation or byte-identical raw copies, implicit whole-rootfs outputs, hashes, manifests with source/platform provenance, and atomic publication; no successful stamp or partial output on failure.
+- [x] Generate flattened `build/<target-slug>/<build-environment>/<local-package>/` and matching `out/` paths, byte-identical file copies for explicit Containerfile-produced outputs, expanded target-variable placeholders, hashes, manifests with source/platform provenance, and atomic publication; no host archiving or successful stamp/partial output on failure.
 - [x] Add rebuild dependencies on recipes, overlays, Containerfiles, targets, ARG values, and dependency artifacts.
 - [x] Keep it non-recursive, deterministic, inspectable, and executable with `make -j`.
 - [x] Ensure the result parses no YAML and invokes neither `klepkg` nor Git.
@@ -107,7 +107,7 @@ Testing philosophy (pinned):
 - **If a unit test is created, it must check bad behaviour**: invalid schemas, malformed input, cycles, missing outputs, failed generation, bad diagnostics, nil-able pointer misuse, and other error/failure paths.
 
 - [x] Build one e2e fixture `base` / `middle` / `app` with two target Containerfiles, owned by `klepkg` tests only.
-- [x] In that fixture cover multiple artifacts from one package, artifact selection by dependents (including archive and raw artifact files), cross-repository bundle-local renaming and context aliases, family/platform compatibility, package-built base images, mixed-environment and cross-environment dependency builds, all-packages/TARGET=all builds, no-op rebuilds, leaf/dependency/target-specific changes, failed-build cleanup, and running the generated Makefile/helper without `klepkg`.
+- [x] In that fixture cover multiple artifacts from one package, artifact selection by dependents (including Containerfile-created archive files and path/filename placeholders), cross-repository bundle-local renaming and context aliases, family/platform compatibility, package-built base images, mixed-environment and cross-environment dependency builds, all-packages/TARGET=all builds, no-op rebuilds, leaf/dependency/target-specific changes, failed-build cleanup, and running the generated Makefile/helper without `klepkg`.
 - [x] Cover missing outputs and dependency cycles with Go resolver unit tests, not the e2e fixture.
 - [x] Cover bundle selection boundaries: undefined repositories, missing lock entries, absent selected packages, ignored unselected packages, non-automatic dependency selection, and empty selection.
 - [x] Run the e2e fixture as a black-box pytest suite against the prebuilt static binary (`test/e2e`, Python 3.13 + uv + Ruff).

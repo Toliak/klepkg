@@ -5,9 +5,8 @@ import "github.com/toliak/klepkg/internal/optional"
 const (
 	SchemaVersion = 1
 
-	OutputModeArchive = "archive"
-	OutputModeRaw     = "raw"
-	OutputModeImage   = "image"
+	OutputModeRaw   = "raw"
+	OutputModeImage = "image"
 
 	OutputTypeRootfs = "rootfs"
 	OutputTypeImage  = "image"

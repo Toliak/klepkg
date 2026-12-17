@@ -14,5 +14,4 @@ containerfiles:
 outputs:
   data:
     path: /out/derived.txt
-    mode: raw
     filename: derived.txt

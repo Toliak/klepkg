@@ -13,7 +13,6 @@ containerfiles:
     build_platforms: [linux/amd64]
 outputs:
   data:
-    path: /out/data
+    path: /out/data.txt
   seed:
     path: /out/seed.txt
-    mode: raw

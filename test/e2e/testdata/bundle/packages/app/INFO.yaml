@@ -16,4 +16,5 @@ build_dependencies:
     outputs: [data, note]
 outputs:
   data:
-    path: /out/data
+    path: /out/${KLEPKG_ARTIFACT_ARCH}/app.txt
+    filename: app-${KLEPKG_ARTIFACT_ARCH}.txt

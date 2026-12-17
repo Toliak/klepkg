@@ -64,7 +64,7 @@ func testPlan(t *testing.T) *model.Plan {
 			"FOO":                   "bar",
 		},
 		Outputs: map[string]model.Output{
-			"lib": {Path: "/out/lib", Mode: model.OutputModeArchive},
+			"lib": {Path: "/out/lib.txt", Mode: model.OutputModeRaw, Filename: "lib.txt"},
 			"src": {Path: "/out/src.tar.gz", Mode: model.OutputModeRaw, Filename: "src.tar.gz"},
 		},
 	}
@@ -84,10 +84,10 @@ func testPlan(t *testing.T) *model.Plan {
 		Containerfile:    appContainerfile,
 		Args:             map[string]string{"BASE_IMAGE": "docker.io/library/debian@sha256:abc"},
 		Outputs: map[string]model.Output{
-			"bin": {Path: "/out/bin", Mode: model.OutputModeArchive},
+			"bin": {Path: "/out/bin.txt", Mode: model.OutputModeRaw, Filename: "bin.txt"},
 		},
 		Dependencies: []model.ArtifactRef{
-			{NodeID: baseID, DependencyName: "base", Repository: "local", Package: "base", LocalName: "base", Artifact: "lib", Mode: model.OutputModeArchive},
+			{NodeID: baseID, DependencyName: "base", Repository: "local", Package: "base", LocalName: "base", Artifact: "lib", Mode: model.OutputModeRaw, Filename: "lib.txt"},
 			{NodeID: baseID, DependencyName: "base", Repository: "local", Package: "base", LocalName: "base", Artifact: "src", Mode: model.OutputModeRaw, Filename: "src.tar.gz"},
 		},
 	}
@@ -111,7 +111,7 @@ func TestRenderRejectsUnsafeNames(t *testing.T) {
 		{"slash build environment", func(p *model.Plan) { p.Nodes[p.Order[0]].BuildEnvironment = "../escape" }},
 		{"slash artifact", func(p *model.Plan) {
 			n := p.Nodes[p.Order[0]]
-			n.Outputs["../escape"] = model.Output{Path: "/out/x", Mode: model.OutputModeArchive}
+			n.Outputs["../escape"] = model.Output{Path: "/out/x", Mode: model.OutputModeRaw}
 		}},
 		{"backslash raw filename", func(p *model.Plan) {
 			n := p.Nodes[p.Order[0]]
@@ -153,6 +153,9 @@ func TestRenderDeterministic(t *testing.T) {
 	if !bytes.Equal(RenderHelper(), RenderHelper()) {
 		t.Fatal("helper output is not deterministic")
 	}
+	if bytes.Contains(RenderHelper(), []byte("zstd")) || bytes.Contains(RenderHelper(), []byte("tar --sort")) {
+		t.Fatal("helper still contains host archive packaging commands")
+	}
 	for _, want := range []string{
 		"SHELL := /bin/sh",
 		".ONESHELL:",
@@ -168,7 +171,7 @@ func TestRenderDeterministic(t *testing.T) {
 		"build/linux-amd64/debian-amd64/base/.stamp",
 		"build/linux-amd64/debian-amd64/app/.stamp",
 		"--context 'deps_base'",
-		"--artifact 'lib' 'archive' '/out/lib' 'lib.tar.zst'",
+		"--artifact 'lib' 'raw' '/out/lib.txt' 'lib/lib.txt'",
 		"--manifest-build-environment 'debian-amd64'",
 		"--build-platform 'linux/amd64'",
 		"--artifact-platform 'linux/amd64'",
@@ -182,18 +185,14 @@ func TestRenderDeterministic(t *testing.T) {
 	}
 }
 
-func TestRenderImplicitRootfsOutput(t *testing.T) {
+func TestRenderRejectsImplicitRootfsOutput(t *testing.T) {
 	plan := testPlan(t)
 	node := plan.Nodes[plan.Order[0]]
 	node.Outputs = map[string]model.Output{
-		"base": {Mode: model.OutputModeArchive, Implicit: true},
+		"base": {Mode: model.OutputModeRaw, Implicit: true},
 	}
-	rendered, err := Render(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(rendered, []byte("--artifact 'base' 'archive' '' 'base.tar.zst'")) {
-		t.Fatalf("implicit rootfs artifact missing:\n%s", rendered)
+	if _, err := Render(plan); err == nil {
+		t.Fatal("Render accepted implicit rootfs output without a path")
 	}
 }
 
@@ -306,7 +305,7 @@ func TestRenderImageOutputAndPackageBase(t *testing.T) {
 		OutputType:       model.OutputTypeRootfs,
 		Containerfile:    containerfile,
 		Outputs: map[string]model.Output{
-			"data": {Path: "/out/data", Mode: model.OutputModeArchive},
+			"data": {Path: "/out/data.txt", Mode: model.OutputModeRaw},
 		},
 		BaseImageSource: optional.Some(model.BaseImageSource{
 			NodeID:     baseID,

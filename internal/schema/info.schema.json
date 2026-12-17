@@ -38,7 +38,7 @@
     },
     "outputs": {
       "type": "object",
-      "description": "Named package outputs; omitted means one implicit output named after the package."
+      "description": "Named package outputs. Rootfs packages must declare explicit file outputs; image packages may omit outputs to use one implicit output named after the package."
     },
     "build_dependencies": {
       "type": "array",
@@ -95,7 +95,10 @@
             },
             "additionalProperties": false
           }
-        }
+        },
+        "required": [
+          "outputs"
+        ]
       }
     }
   ],
@@ -159,21 +162,18 @@
         "path": {
           "type": "string",
           "pattern": "\\S",
-          "description": "Absolute output path inside the exported rootfs."
+          "description": "Absolute path to the output file inside the exported rootfs. Supports reserved ${KLEPKG_BUILD_*} and ${KLEPKG_ARTIFACT_*} platform placeholders."
         },
         "mode": {
-          "type": "string",
-          "enum": [
-            "archive",
-            "raw"
-          ],
-          "description": "Artifact packaging mode."
+          "const": "raw",
+          "description": "Rootfs outputs are published as byte-identical files."
         },
         "filename": {
           "type": "string",
-          "description": "Optional basename for a raw artifact."
+          "description": "Optional published basename; defaults to the basename of path. Supports reserved ${KLEPKG_BUILD_*} and ${KLEPKG_ARTIFACT_*} placeholders that expand to a valid basename."
         }
-      }
+      },
+      "description": "Single-file rootfs output produced by the Containerfile inside the exported rootfs."
     },
     "imageOutput": {
       "type": "object",

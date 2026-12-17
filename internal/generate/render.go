@@ -246,12 +246,12 @@ func prepareArtifacts(node *model.Node) ([]artifactSpec, error) {
 		}
 		out := node.Outputs[name]
 		mode := out.Mode
-		if mode == "" {
-			mode = model.OutputModeArchive
-		}
 		outputType := node.OutputType
 		if outputType == "" {
 			outputType = model.OutputTypeRootfs
+		}
+		if outputType != model.OutputTypeImage && mode == "" {
+			mode = model.OutputModeRaw
 		}
 		spec := artifactSpec{Name: name, Mode: mode, Path: out.Path, Filename: out.Filename}
 		if outputType == model.OutputTypeImage {
@@ -260,26 +260,19 @@ func prepareArtifacts(node *model.Node) ([]artifactSpec, error) {
 			}
 			spec.PublishedRel = name + ".oci.tar"
 		} else {
-			if out.Path == "" && !(mode == model.OutputModeArchive && out.Implicit) {
-				return nil, fmt.Errorf("generate: node %q output %q: missing path", node.ID, name)
-			}
-			switch mode {
-			case model.OutputModeArchive:
-				if out.Path == "" && !out.Implicit {
-					return nil, fmt.Errorf("generate: node %q output %q: missing path", node.ID, name)
-				}
-				spec.PublishedRel = name + ".tar.zst"
-			case model.OutputModeRaw:
-				if spec.Filename == "" {
-					spec.Filename = path.Base(out.Path)
-				}
-				if err := validateComponent("artifact filename", spec.Filename); err != nil {
-					return nil, fmt.Errorf("generate: node %q output %q: %w", node.ID, name, err)
-				}
-				spec.PublishedRel = path.Join(name, spec.Filename)
-			default:
+			if mode != model.OutputModeRaw {
 				return nil, fmt.Errorf("generate: node %q output %q: unsupported mode %q", node.ID, name, mode)
 			}
+			if out.Path == "" {
+				return nil, fmt.Errorf("generate: node %q output %q: missing path", node.ID, name)
+			}
+			if spec.Filename == "" {
+				spec.Filename = path.Base(out.Path)
+			}
+			if err := validateComponent("artifact filename", spec.Filename); err != nil {
+				return nil, fmt.Errorf("generate: node %q output %q: %w", node.ID, name, err)
+			}
+			spec.PublishedRel = path.Join(name, spec.Filename)
 		}
 		spec.JSONPrefix = artifactManifestPrefix(spec)
 		result = append(result, spec)
@@ -341,7 +334,7 @@ func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []
 			}
 		}
 		if mode == "" {
-			mode = model.OutputModeArchive
+			mode = model.OutputModeRaw
 		}
 
 		published, err := nodePubDir(depNode)
@@ -357,8 +350,6 @@ func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []
 			ContextDir:   published,
 		}
 		switch mode {
-		case model.OutputModeArchive:
-			spec.PublishedRel = ref.Artifact + ".tar.zst"
 		case model.OutputModeRaw:
 			if err := validateComponent("artifact filename", filename); err != nil {
 				return nil, nil, nil, fmt.Errorf("generate: node %q dependency %q: %w", node.ID, ref.Artifact, err)
@@ -450,7 +441,7 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString("# This file is deterministic and non-recursive. It parses no YAML, invokes\n")
 	b.WriteString("# neither klepkg nor Git, and does not recurse into make. Required host\n")
 	b.WriteString("# utilities: make, local Podman with --build-context and --output, sh,\n")
-	b.WriteString("# coreutils, GNU tar with zstd support, zstd, and sha256sum.\n")
+	b.WriteString("# coreutils and sha256sum.\n")
 	b.WriteString("\n")
 	b.WriteString("SHELL := /bin/sh\n")
 	b.WriteString(".ONESHELL:\n")

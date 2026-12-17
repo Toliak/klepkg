@@ -120,7 +120,7 @@ args:
 	}
 }
 
-func TestLoadPackageImplicitOutput(t *testing.T) {
+func TestLoadPackageRejectsImplicitRootfsOutput(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "Containerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -136,13 +136,45 @@ containerfiles:
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	info, err := LoadPackageInfo(dir, "app")
+	if _, err := LoadPackageInfo(dir, "app"); err == nil || !strings.Contains(err.Error(), "outputs") {
+		t.Fatalf("expected missing outputs error, got %v", err)
+	}
+}
+
+func TestExpandOutputsPlaceholdersAndRejectBadTemplates(t *testing.T) {
+	outputs := map[string]model.Output{
+		"data": {Path: "/out/${KLEPKG_ARTIFACT_ARCH}/file.txt", Mode: model.OutputModeRaw, Filename: "file-${KLEPKG_ARTIFACT_ARCH}.txt"},
+	}
+	expanded, err := ExpandOutputs(outputs, map[string]string{
+		"KLEPKG_ARTIFACT_ARCH": "arm64",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, ok := info.Outputs["app"]
-	if !ok || !out.Implicit || out.Mode != model.OutputModeArchive || out.Path != "" {
-		t.Fatalf("unexpected implicit output: %#v", info.Outputs)
+	got := expanded["data"]
+	if got.Path != "/out/arm64/file.txt" || got.Filename != "file-arm64.txt" {
+		t.Fatalf("expanded output = %#v", got)
+	}
+	bad := map[string]model.Output{
+		"data": {Path: "/out/${UNKNOWN}/file", Mode: model.OutputModeRaw},
+	}
+	if _, err := validateOutputs("INFO.yaml", bad, model.OutputTypeRootfs, "app"); err == nil || !strings.Contains(err.Error(), "UNKNOWN") {
+		t.Fatalf("expected unknown placeholder error, got %v", err)
+	}
+	bad = map[string]model.Output{
+		"data": {Path: "/out/file", Mode: model.OutputModeRaw, Filename: "${KLEPKG_ARTIFACT_PLATFORM}"},
+	}
+	if _, err := validateOutputs("INFO.yaml", bad, model.OutputTypeRootfs, "app"); err != nil {
+		t.Fatalf("template should load: %v", err)
+	}
+	if _, err := ExpandOutputs(bad, map[string]string{"KLEPKG_ARTIFACT_PLATFORM": "linux/arm64"}); err == nil || !strings.Contains(err.Error(), "filename") {
+		t.Fatalf("expected expanded filename error, got %v", err)
+	}
+	bad = map[string]model.Output{
+		"data": {Path: "/out/../${KLEPKG_ARTIFACT_ARCH}", Mode: model.OutputModeRaw},
+	}
+	if _, err := validateOutputs("INFO.yaml", bad, model.OutputTypeRootfs, "app"); err == nil || !strings.Contains(err.Error(), "clean") {
+		t.Fatalf("expected template path escape error, got %v", err)
 	}
 }
 

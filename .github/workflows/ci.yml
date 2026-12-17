@@ -30,10 +30,10 @@ jobs:
       - name: Verify static binaries
         run: make verify-static
 
-      - name: Install Podman and zstd
+      - name: Install Podman
         run: |
           sudo apt-get update
-          sudo apt-get install -y podman zstd
+          sudo apt-get install -y podman
 
       - name: Install uv
         uses: astral-sh/setup-uv@v6

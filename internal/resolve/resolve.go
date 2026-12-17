@@ -442,6 +442,11 @@ func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, 
 				args["KLEPKG_ARTIFACT_ARCH"] = artifactPlatform.Arch
 				args["KLEPKG_ARTIFACT_VARIANT"] = artifactPlatform.Variant
 
+				outputs, err := loader.ExpandOutputs(info.Outputs, args)
+				if err != nil {
+					return nil, fmt.Errorf("%s: package %q target %q build environment %q: %w", bundlePath, ref.String(), target, envName, err)
+				}
+
 				node := &model.Node{
 					ID:               model.NodeID(ref.Repository, ref.Package, target, envName),
 					Repository:       ref.Repository,
@@ -457,7 +462,7 @@ func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, 
 					OutputType:       info.OutputType,
 					Containerfile:    containerfile,
 					Args:             args,
-					Outputs:          copyOutputs(info.Outputs),
+					Outputs:          outputs,
 				}
 				if info.OutputType == model.OutputTypeImage && target != env.BuildPlatform {
 					return nil, fmt.Errorf(
@@ -526,18 +531,17 @@ func (r *resolver) resolveDependencies(nodes map[string]*model.Node) error {
 			if err != nil {
 				return fmt.Errorf("%s: package %q for target %q build environment %q: %w", bundlePath, ref.String(), node.Target, node.BuildEnvironment, err)
 			}
-			depInfo := r.infos[depRef]
 			depNode, err := r.selectDependencyNode(nodes, node, depRef, dep.AllowCrossEnvironment)
 			if err != nil {
 				return fmt.Errorf("%s: package %q for target %q build environment %q: %w", bundlePath, ref.String(), node.Target, node.BuildEnvironment, err)
 			}
 			depNodeID := depNode.ID
-			selected, err := selectOutputs(dep.Outputs, depInfo.Outputs)
+			selected, err := selectOutputs(dep.Outputs, depNode.Outputs)
 			if err != nil {
 				return fmt.Errorf("%s: package %q for target %q build environment %q: dependency %q: %w", bundlePath, ref.String(), node.Target, node.BuildEnvironment, depRef.String(), err)
 			}
 			for _, outName := range selected {
-				out := depInfo.Outputs[outName]
+				out := depNode.Outputs[outName]
 				if out.Mode == model.OutputModeImage {
 					return fmt.Errorf("%s: package %q for target %q build environment %q: dependency %q output %q has mode %q and cannot be used as a build dependency", bundlePath, ref.String(), node.Target, node.BuildEnvironment, depRef.String(), outName, out.Mode)
 				}
@@ -653,14 +657,6 @@ func selectOutputs(requested []string, available map[string]model.Output) ([]str
 	}
 	sort.Strings(names)
 	return names, nil
-}
-
-func copyOutputs(in map[string]model.Output) map[string]model.Output {
-	out := make(map[string]model.Output, len(in))
-	for name, value := range in {
-		out[name] = value
-	}
-	return out
 }
 
 func containsString(values []string, want string) bool {

@@ -56,12 +56,6 @@ def read_text(path: Path) -> str:
     return path.read_text()
 
 
-def extract_archive(archive: Path, destination: Path) -> None:
-    assert archive.is_file(), f"missing expected archive: {archive}"
-    destination.mkdir(parents=True, exist_ok=True)
-    run(destination, ["tar", "--zstd", "-xf", str(archive), "-C", str(destination)])
-
-
 def stamp_times(root: Path) -> dict[str, int]:
     build = root / "build"
     stamps: dict[str, int] = {}
@@ -137,6 +131,8 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert b"--arg 'FORMATTED=fixture-label-formatted'" in first
     assert b"--arg 'CUSTOM_CHOICE=raw-custom'" in first
     assert b"podman cp" not in first + first_helper
+    assert b"zstd" not in first_helper
+    assert b"tar --sort" not in first_helper
     assert not (root / "build").exists(), "generate created build state"
 
     make(root, "-j", "2")
@@ -158,28 +154,19 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         == "derived\n"
     )
 
-    target_a_dir = root / "extracted" / "target-a-app"
-    target_b_dir = root / "extracted" / "target-b-app"
-    extract_archive(
-        root / "out/linux-amd64/alpine-amd64/app/data.tar.zst", target_a_dir
+    assert (
+        read_text(root / "out/linux-amd64/alpine-amd64/base/data/data.txt") == "base\n"
     )
-    extract_archive(
-        root / "out/linux-arm64/alpine-amd64/app/data.tar.zst", target_b_dir
+    assert (
+        read_text(root / "out/linux-amd64/alpine-amd64/middle/data/data.txt")
+        == "middle\n"
     )
-
-    for label, directory in (
-        ("linux/amd64", target_a_dir),
-        ("linux/arm64", target_b_dir),
+    for label, slug, arch in (
+        ("linux/amd64", "linux-amd64", "amd64"),
+        ("linux/arm64", "linux-arm64", "arm64"),
     ):
-        middle_dir = root / "extracted" / f"{label}-middle"
-        base_dir = root / "extracted" / f"{label}-base"
-        extract_archive(directory / "middle-data.tar.zst", middle_dir)
-        extract_archive(middle_dir / "base-data.tar.zst", base_dir)
-        assert read_text(base_dir / "base.txt") == "base\n", f"{label} base"
-        assert read_text(middle_dir / "middle.txt") == "middle\n", f"{label} middle"
-        assert read_text(directory / "note.txt") == "note\n", f"{label} note"
-        assert read_text(directory / "app.txt") == "app\n", f"{label} app"
-        assert read_text(directory / "target.txt") == f"{label}\n", f"{label} target"
+        app_file = root / f"out/{slug}/alpine-amd64/app/data/app-{arch}.txt"
+        assert read_text(app_file) == f"app middle note {label}\n", f"{label} app"
 
     stamps = stamp_times(root)
     time.sleep(0.05)
@@ -286,16 +273,17 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     app_a.write_text(original)
 
     broken = original.replace(
-        "FROM scratch AS artifact", "RUN rm -rf /out/data\nFROM scratch AS artifact"
+        "FROM scratch AS artifact",
+        "RUN rm -rf /out/amd64\nFROM scratch AS artifact",
     )
     app_a.write_text(broken)
     missing = make(root, "build/linux-amd64/alpine-amd64/app/.stamp", check=False)
     assert missing.returncode != 0, "missing declared output unexpectedly succeeded"
-    assert "missing declared archive output: data" in missing.stderr, missing.stderr
+    assert "missing declared output: data" in missing.stderr, missing.stderr
     assert not (root / "build/linux-amd64/alpine-amd64/app/.stamp").exists(), (
         "missing output left a successful stamp behind"
     )
-    assert (root / "out/linux-amd64/alpine-amd64/app/data.tar.zst").is_file(), (
+    assert (root / "out/linux-amd64/alpine-amd64/app/data/app-amd64.txt").is_file(), (
         "failed missing-output build removed the previous artifact"
     )
     app_a.write_text(original)

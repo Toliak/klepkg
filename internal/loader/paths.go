@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/toliak/klepkg/internal/model"
@@ -222,6 +223,105 @@ func validateFilename(name string) error {
 	return nil
 }
 
+var reservedOutputVariables = map[string]bool{
+	"KLEPKG_BUILD_PLATFORM":    true,
+	"KLEPKG_BUILD_OS":          true,
+	"KLEPKG_BUILD_ARCH":        true,
+	"KLEPKG_BUILD_VARIANT":     true,
+	"KLEPKG_ARTIFACT_PLATFORM": true,
+	"KLEPKG_ARTIFACT_OS":       true,
+	"KLEPKG_ARTIFACT_ARCH":     true,
+	"KLEPKG_ARTIFACT_VARIANT":  true,
+}
+
+func substituteOutputTemplate(value string) (string, error) {
+	return expandTokens(value, func(name string) (string, error) {
+		if !reservedOutputVariables[name] {
+			return "", fmt.Errorf("unsupported variable reference %q; only reserved KLEPKG_BUILD_* and KLEPKG_ARTIFACT_* variables are allowed", name)
+		}
+		return "x", nil
+	})
+}
+
+func validateOutputPathTemplate(p string) error {
+	substituted, err := substituteOutputTemplate(p)
+	if err != nil {
+		return err
+	}
+	return validateContainerPath(substituted)
+}
+
+func validateFilenameTemplate(name string) error {
+	substituted, err := substituteOutputTemplate(name)
+	if err != nil {
+		return err
+	}
+	return validateFilename(substituted)
+}
+
+// ExpandOutputs resolves reserved platform placeholders in a package's declared
+// outputs for one build node and validates the resulting paths and filenames.
+func ExpandOutputs(outputs map[string]model.Output, values map[string]string) (map[string]model.Output, error) {
+	names := make([]string, 0, len(outputs))
+	for name := range outputs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	result := make(map[string]model.Output, len(outputs))
+	resolve := func(value string) (string, error) {
+		return expandTokens(value, func(name string) (string, error) {
+			if !reservedOutputVariables[name] {
+				return "", fmt.Errorf("unsupported variable reference %q", name)
+			}
+			v, ok := values[name]
+			if !ok {
+				return "", fmt.Errorf("missing value for %q", name)
+			}
+			return v, nil
+		})
+	}
+	for _, name := range names {
+		out := outputs[name]
+		if out.Mode == model.OutputModeImage {
+			result[name] = out
+			continue
+		}
+		if out.Mode == "" {
+			out.Mode = model.OutputModeRaw
+		}
+		if out.Mode != model.OutputModeRaw {
+			return nil, fmt.Errorf("output %q: unsupported mode %q", name, out.Mode)
+		}
+		if out.Path == "" {
+			return nil, fmt.Errorf("output %q: missing path", name)
+		}
+		expandedPath, err := resolve(out.Path)
+		if err != nil {
+			return nil, fmt.Errorf("output %q: path: %w", name, err)
+		}
+		if err := validateContainerPath(expandedPath); err != nil {
+			return nil, fmt.Errorf("output %q: %w", name, err)
+		}
+		filename := out.Filename
+		if filename == "" {
+			filename = path.Base(expandedPath)
+		} else {
+			filename, err = resolve(filename)
+			if err != nil {
+				return nil, fmt.Errorf("output %q: filename: %w", name, err)
+			}
+		}
+		if err := validateFilename(filename); err != nil {
+			return nil, fmt.Errorf("output %q: %w", name, err)
+		}
+		out.Path = expandedPath
+		out.Filename = filename
+		out.Implicit = false
+		result[name] = out
+	}
+	return result, nil
+}
+
 func validateOutputs(infoPath string, outputs map[string]model.Output, outputType, packageName string) (map[string]model.Output, error) {
 	if len(outputs) == 0 {
 		if outputType == model.OutputTypeImage {
@@ -229,9 +329,7 @@ func validateOutputs(infoPath string, outputs map[string]model.Output, outputTyp
 				packageName: {Mode: model.OutputModeImage, Implicit: true},
 			}, nil
 		}
-		return map[string]model.Output{
-			packageName: {Mode: model.OutputModeArchive, Implicit: true},
-		}, nil
+		return nil, fmt.Errorf("%s: rootfs packages require at least one output", infoPath)
 	}
 	if outputType == model.OutputTypeImage && len(outputs) != 1 {
 		return nil, fmt.Errorf("%s: image output type requires exactly one output", infoPath)
@@ -242,9 +340,6 @@ func validateOutputs(infoPath string, outputs map[string]model.Output, outputTyp
 			return nil, fmt.Errorf("%s: invalid output name %q", infoPath, name)
 		}
 		mode := out.Mode
-		if mode == "" {
-			mode = model.OutputModeArchive
-		}
 		if outputType == model.OutputTypeImage {
 			if mode != model.OutputModeImage {
 				return nil, fmt.Errorf("%s: output %q: image output type requires mode %q", infoPath, name, model.OutputModeImage)
@@ -257,23 +352,20 @@ func validateOutputs(infoPath string, outputs map[string]model.Output, outputTyp
 			result[name] = out
 			continue
 		}
-		if mode == model.OutputModeImage {
-			return nil, fmt.Errorf("%s: output %q: mode %q requires output_type %q", infoPath, name, mode, model.OutputTypeImage)
+		if mode == "" {
+			mode = model.OutputModeRaw
 		}
-		if err := validateContainerPath(out.Path); err != nil {
+		if mode != model.OutputModeRaw {
+			return nil, fmt.Errorf("%s: output %q: unsupported mode %q; rootfs outputs are files created by the Containerfile", infoPath, name, out.Mode)
+		}
+		if out.Path == "" {
+			return nil, fmt.Errorf("%s: output %q: missing path", infoPath, name)
+		}
+		if err := validateOutputPathTemplate(out.Path); err != nil {
 			return nil, fmt.Errorf("%s: output %q: %w", infoPath, name, err)
 		}
-		switch mode {
-		case model.OutputModeArchive:
-		case model.OutputModeRaw:
-			if out.Filename == "" {
-				out.Filename = path.Base(out.Path)
-			}
-		default:
-			return nil, fmt.Errorf("%s: output %q: invalid mode %q", infoPath, name, out.Mode)
-		}
 		if out.Filename != "" {
-			if err := validateFilename(out.Filename); err != nil {
+			if err := validateFilenameTemplate(out.Filename); err != nil {
 				return nil, fmt.Errorf("%s: output %q: %w", infoPath, name, err)
 			}
 		}

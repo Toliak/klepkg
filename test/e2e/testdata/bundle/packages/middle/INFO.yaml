@@ -16,7 +16,6 @@ build_dependencies:
     outputs: [data]
 outputs:
   data:
-    path: /out/data
+    path: /out/data.txt
   note:
     path: /out/note.txt
-    mode: raw
