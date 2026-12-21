@@ -45,6 +45,12 @@ selected automatically: every transitive dependency must also be listed.
 Packages present in a repository but omitted from the bundle are ignored.
 `repositories.lock` pins external repository revisions.
 
+A package selection may set `path` to a repository-relative directory such as
+`github/ls-go`; when omitted it defaults to `name`. `name` remains the package
+identifier and must match the package's `INFO.yaml`, while `path` may use
+nested safe path segments to organize packages in repository subdirectories.
+Paths must stay within the repository root and may not escape via symlinks.
+
 A target is an artifact platform such as `linux/amd64` or `linux/arm64`;
 targets are derived from the explicit package Containerfile selectors and must
 be realizable by at least one build environment. `default_target` must name a

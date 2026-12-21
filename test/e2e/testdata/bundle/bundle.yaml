@@ -41,6 +41,7 @@ repositories:
       - name: middle
         local_name: extra-middle
       - name: aliasapp
+        path: github/aliasapp
         local_name: aliased-app
 bundles:
   composed-child:

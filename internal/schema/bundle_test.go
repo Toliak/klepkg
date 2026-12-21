@@ -34,6 +34,13 @@ func TestValidateBundleAcceptsValidConfiguration(t *testing.T) {
 	}
 }
 
+func TestValidateBundleAcceptsNestedPackagePath(t *testing.T) {
+	body := strings.Replace(validBundle(), "      - name: app\n", "      - name: app\n        path: github/app\n", 1)
+	if err := ValidateBundle("bundle.yaml", []byte(body)); err != nil {
+		t.Fatalf("nested package path rejected: %v", err)
+	}
+}
+
 func TestValidateBundleRejectsInvalidSchema(t *testing.T) {
 	cases := []struct {
 		name string
@@ -171,6 +178,21 @@ repositories:
       - name: app
 `,
 			want: []string{`build_environments.env.base`, `missing required property "source_environment"`},
+		},
+		{
+			name: "escaping package path",
+			body: strings.Replace(validBundle(), "      - name: app\n", "      - name: app\n        path: ../escape\n", 1),
+			want: []string{"repositories.local.packages[0].path"},
+		},
+		{
+			name: "absolute package path",
+			body: strings.Replace(validBundle(), "      - name: app\n", "      - name: app\n        path: /github/app\n", 1),
+			want: []string{"repositories.local.packages[0].path"},
+		},
+		{
+			name: "unclean package path",
+			body: strings.Replace(validBundle(), "      - name: app\n", "      - name: app\n        path: github//app\n", 1),
+			want: []string{"repositories.local.packages[0].path"},
 		},
 		{
 			name: "empty repository environment allowlist",

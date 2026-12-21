@@ -199,6 +199,14 @@ func (s *loadedScope) loadOwnPackages(lockRepos map[string]model.LockedRepositor
 			if _, exists := s.packages[local]; exists {
 				return fmt.Errorf("%s: local package name %q collides in bundle %q", s.configPath, local, strings.Join(s.aliases, "/"))
 			}
+			packagePath := selection.Path
+			if packagePath == "" {
+				packagePath = selection.Name
+			}
+			pkgDir, err := repository.ResolvePackageDir(repoDir, packagePath)
+			if err != nil {
+				return fmt.Errorf("%s: repository %q package %q: %w", s.configPath, repoName, selection.Name, err)
+			}
 			renames := map[string]string{}
 			for key, value := range repo.RenameDependencies {
 				renames[key] = value
@@ -216,7 +224,7 @@ func (s *loadedScope) loadOwnPackages(lockRepos map[string]model.LockedRepositor
 				LocalName:           local,
 				Repository:          repoName,
 				Package:             selection.Name,
-				Dir:                 filepath.Join(repoDir, selection.Name),
+				Dir:                 pkgDir,
 				Scoped:              false,
 				AllowedEnvironments: allowed,
 				RenameDependencies:  renames,

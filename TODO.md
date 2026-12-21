@@ -1,6 +1,6 @@
 # klepkg TODO
 
-Status: initial implementation complete, including bundle-local package naming, artifact-only rootfs builds, image outputs, package-built base images, cross-compiled artifact targets with reusable build environments, package/repository environment allowlists, cross-environment dependency opt-in, mixed-environment generation, explicit Containerfile selectors, explicit single-file rootfs outputs with reserved target-variable placeholders, recipe-created archives, all-packages builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `docs/design.md` §16; implementation details are summarized in §17.
+Status: initial implementation complete, including bundle-local package naming, repository-relative package paths, artifact-only rootfs builds, image outputs, package-built base images, cross-compiled artifact targets with reusable build environments, package/repository environment allowlists, cross-environment dependency opt-in, mixed-environment generation, explicit Containerfile selectors, explicit single-file rootfs outputs with reserved target-variable placeholders, recipe-created archives, all-packages builds, and the generated Makefile/helper refactor. Shared decisions/deferrals remain in `docs/design.md` §16; implementation details are summarized in §17.
 
 Settled decisions:
 
@@ -41,6 +41,7 @@ Settled decisions:
 
 - [x] Implement one loader/resolver used by both commands; no duplicate validation paths.
 - [x] Load local `packages/` and external repository descriptions.
+- [x] Allow package selections to name a repository-relative `path` (defaulting to `name`) so packages may be organized in safe subdirectories without changing package names.
 - [x] Treat build-environment configuration as authoritative for `BASE_IMAGE` and build platform; derive one target per artifact platform; reserve `BASE_IMAGE` and `KLEPKG_*` so package ARGs cannot conflict.
 - [x] Define ARG precedence between targets, bundle config, and `ARG.yaml`.
 - [x] Resolve explicit Containerfile selectors over `(family, artifact_platform, build_platform)` with tuple-collision errors and `overlay/`.
@@ -107,7 +108,7 @@ Testing philosophy (pinned):
 - Happy-path behaviour belongs in the e2e fixture, not in a pile of unit tests.
 - **If a unit test is created, it must check bad behaviour**: invalid schemas, malformed input, cycles, missing outputs, failed generation, bad diagnostics, nil-able pointer misuse, and other error/failure paths.
 
-- [x] Build one e2e fixture `base` / `middle` / `app` with two target Containerfiles, owned by `klepkg` tests only.
+- [x] Build one e2e fixture `base` / `middle` / `app` with two target Containerfiles, owned by `klepkg` tests only, including a package stored in a repository subdirectory.
 - [x] In that fixture cover multiple artifacts from one package, artifact selection by dependents (including Containerfile-created archive files and path/filename placeholders), cross-repository bundle-local renaming and context aliases, family/platform compatibility, package-built base images, mixed-environment and cross-environment dependency builds, all-packages/TARGET=all builds, no-op rebuilds, leaf/dependency/target-specific changes, failed-build cleanup, and running the generated Makefile/helper without `klepkg`.
 - [x] Cover missing outputs and dependency cycles with Go resolver unit tests, not the e2e fixture.
 - [x] Cover bundle selection boundaries: undefined repositories, missing lock entries, absent selected packages, ignored unselected packages, non-automatic dependency selection, and empty selection.

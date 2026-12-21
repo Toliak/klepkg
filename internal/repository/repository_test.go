@@ -121,6 +121,43 @@ func TestResolveLocalRejectsSymlinkEscape(t *testing.T) {
 	}
 }
 
+func TestResolvePackageDirRejectsUnsafePaths(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "github", "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "github", "file"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{
+		"",
+		"/github/app",
+		"../outside",
+		"github//app",
+		"github/../app",
+		`github\app`,
+		"github/file",
+	} {
+		if _, err := ResolvePackageDir(root, rel); err == nil {
+			t.Errorf("ResolvePackageDir(%q) accepted unsafe path", rel)
+		}
+	}
+}
+
+func TestResolvePackageDirRejectsSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "github"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "github", "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := ResolvePackageDir(root, "github/link"); err == nil {
+		t.Fatal("expected symlink escape error")
+	}
+}
+
 func TestRedactCredentialURLInError(t *testing.T) {
 	url := "https://user:s3cr3t@example.com/repo.git"
 	err := fmt.Errorf("authentication failed for %s", url)

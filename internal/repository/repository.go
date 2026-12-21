@@ -36,29 +36,54 @@ func PackageDir(root, name string) (string, error) {
 // absolute location. The path must stay inside root and be an existing
 // directory.
 func ResolveLocal(root, rel string) (string, error) {
+	return resolveDirWithin(root, rel, "local path", "bundle root", false)
+}
+
+// ResolvePackageDir validates a repository-relative package directory and
+// returns the absolute location. Every path segment must be a safe name; the
+// directory must exist inside root and must not escape through a symlink.
+func ResolvePackageDir(root, rel string) (string, error) {
 	if rel == "" {
-		return "", errors.New("local path is empty")
+		return "", errors.New("package path is empty")
+	}
+	if strings.Contains(rel, `\`) {
+		return "", fmt.Errorf("package path %q must use '/' separators", rel)
+	}
+	for _, segment := range strings.Split(rel, "/") {
+		if err := ValidateName(segment); err != nil {
+			return "", fmt.Errorf("package path %q: %w", rel, err)
+		}
+	}
+	return resolveDirWithin(root, rel, "package path", "repository root", true)
+}
+
+func resolveDirWithin(root, rel, label, boundary string, allowMissing bool) (string, error) {
+	if rel == "" {
+		return "", fmt.Errorf("%s is empty", label)
 	}
 	if filepath.IsAbs(rel) {
-		return "", fmt.Errorf("local path %q must be relative to the bundle root", rel)
+		return "", fmt.Errorf("%s %q must be relative to the %s", label, rel, boundary)
 	}
 	clean := filepath.Clean(rel)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("local path %q escapes the bundle root", rel)
+		return "", fmt.Errorf("%s %q escapes the %s", label, rel, boundary)
 	}
 	joined := filepath.Join(root, clean)
 	if !within(root, joined) {
-		return "", fmt.Errorf("local path %q escapes the bundle root", rel)
+		return "", fmt.Errorf("%s %q escapes the %s", label, rel, boundary)
 	}
 	info, err := os.Stat(joined)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("local path %q does not exist", rel)
+			if allowMissing {
+				return joined, nil
+			}
+			return "", fmt.Errorf("%s %q does not exist", label, rel)
 		}
-		return "", fmt.Errorf("local path %q: %w", rel, err)
+		return "", fmt.Errorf("%s %q: %w", label, rel, err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("local path %q is not a directory", rel)
+		return "", fmt.Errorf("%s %q is not a directory", label, rel)
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -66,10 +91,10 @@ func ResolveLocal(root, rel string) (string, error) {
 	}
 	realJoined, err := filepath.EvalSymlinks(joined)
 	if err != nil {
-		return "", fmt.Errorf("local path %q: %w", rel, err)
+		return "", fmt.Errorf("%s %q: %w", label, rel, err)
 	}
 	if !within(realRoot, realJoined) {
-		return "", fmt.Errorf("local path %q escapes the bundle root via a symlink", rel)
+		return "", fmt.Errorf("%s %q escapes the %s via a symlink", label, rel, boundary)
 	}
 	return joined, nil
 }

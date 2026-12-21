@@ -64,6 +64,7 @@ type Repository struct {
 
 type BundlePackage struct {
 	Name               string            `yaml:"name"`
+	Path               string            `yaml:"path"`
 	LocalName          string            `yaml:"local_name"`
 	Environments       []string          `yaml:"environments"`
 	RenameDependencies map[string]string `yaml:"rename_dependencies"`

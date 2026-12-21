@@ -311,6 +311,36 @@ containerfiles:
 	}
 }
 
+func TestPackagePathSymlinkEscape(t *testing.T) {
+	root := defaultBundle(t)
+	outside := t.TempDir()
+	if err := os.RemoveAll(filepath.Join(root, "packages", "app")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "packages", "github"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "packages", "github", "app")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+repositories:
+  local:
+    packages:
+      - name: app
+        path: github/app
+    type: local
+    path: packages
+`)
+	assertPlanError(t, root, `package "app"`, "escapes the repository root via a symlink")
+}
+
 func TestRepositoryPathEscape(t *testing.T) {
 	root := defaultBundle(t)
 	patchBundle(t, root, `schema: 1
