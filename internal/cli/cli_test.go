@@ -62,7 +62,28 @@ func TestSchemaPrintsEmbeddedSchema(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
+	if code := runner.Run([]string{"schema", "arg"}); code != ExitOK {
+		t.Fatalf("schema arg exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !bytes.Equal(stdout.Bytes(), schema.ArgSchemaJSON()) {
+		t.Fatal("schema arg output does not match the embedded schema")
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := runner.Run([]string{"schema", "bundle-config"}); code != ExitOK {
+		t.Fatalf("schema bundle-config exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !bytes.Equal(stdout.Bytes(), schema.BundleConfigSchemaJSON()) {
+		t.Fatal("schema bundle-config output does not match the embedded schema")
+	}
+
+	stdout.Reset()
+	stderr.Reset()
 	if code := runner.Run([]string{"schema", "extra"}); code != ExitUsage {
 		t.Fatalf("schema extra argument exit = %d, want %d", code, ExitUsage)
+	}
+	if !strings.Contains(stderr.String(), "bundle, info, arg, or bundle-config") {
+		t.Fatalf("schema extra stderr = %q", stderr.String())
 	}
 }

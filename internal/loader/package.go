@@ -46,15 +46,11 @@ func LoadPackageInfo(dir, expectedName string) (*model.PackageInfo, error) {
 // BASE_IMAGE is reserved for the target and may not be declared by a package.
 func LoadArgFile(dir string) (*model.ArgFile, error) {
 	argPath := filepath.Join(dir, "ARG.yaml")
-	data, err := os.ReadFile(argPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", argPath, err)
-	}
 	var af model.ArgFile
-	if err := schema.Decode(argPath, data, &af); err != nil {
+	if err := schema.DecodeArgFile(argPath, &af); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	if err := schema.RequireVersion(argPath, af.Schema, "ARG"); err != nil {

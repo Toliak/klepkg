@@ -18,7 +18,7 @@ klepkg init [--update]          # materialize repositories and write the lock
 klepkg configure [--defaults]   # collect environment values
 klepkg check                    # validate offline; no writes or Podman
 klepkg generate                 # validate and write generated Makefile + helper
-klepkg schema [bundle|info]     # print an embedded JSON Schema to stdout
+klepkg schema [bundle|info|arg|bundle-config]  # print an embedded JSON Schema to stdout
 klepkg --version
 ```
 

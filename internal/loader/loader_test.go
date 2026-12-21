@@ -198,6 +198,58 @@ func TestLoadArgFileRejectsBadDefinitions(t *testing.T) {
 	}
 }
 
+func TestLoadArgFileRejectsUnknownField(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ARG.yaml"), []byte(`schema: 1
+args:
+  A:
+    type: string
+    unexpected: true
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadArgFile(dir); err == nil || !strings.Contains(err.Error(), `unknown field "unexpected"`) {
+		t.Fatalf("expected unknown field error, got %v", err)
+	}
+}
+
+func TestLoadValuesFileRejectsSchemaViolations(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "unknown field", body: "schema: 1\nvalues: {}\nextra: true\n", want: `unknown field "extra"`},
+		{name: "invalid key", body: "schema: 1\nvalues:\n  'bad name': x\n", want: `unknown field "bad name"`},
+		{name: "non-string value", body: "schema: 1\nvalues:\n  PORT: 8080\n", want: "values.PORT"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "bundle-config.yaml")
+			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadValuesFile(path, false); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestLoadValuesFileSecretErrorDoesNotLeakValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.secrets")
+	if err := os.WriteFile(path, []byte("schema: 1\nvalues:\n  app/TOKEN: 123456\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadValuesFile(path, true)
+	if err == nil {
+		t.Fatal("expected schema error")
+	}
+	if !strings.Contains(err.Error(), "invalid secrets file") || strings.Contains(err.Error(), "123456") {
+		t.Fatalf("unexpected secret error: %v", err)
+	}
+}
+
 func TestLoadDeclarativeRejectsUnsupportedSchema(t *testing.T) {
 	root := t.TempDir()
 	writeBundle(t, root, strings.Replace(minimalBundle, "schema: 1", "schema: 2", 1))

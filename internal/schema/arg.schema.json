@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "klepkg package ARG configuration",
+  "description": "Declarative build ARG definitions for a klepkg package.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "args"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1,
+      "description": "Package ARG schema version."
+    },
+    "args": {
+      "type": "object",
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._-]*$": {
+          "$ref": "#/$defs/argSpec"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Build ARG definitions keyed by ARG name."
+    }
+  },
+  "$defs": {
+    "argSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "description": "Interactive prompt label."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "secret",
+            "bool",
+            "path",
+            "enum"
+          ],
+          "description": "Value type; defaults to string."
+        },
+        "default": {
+          "type": "string",
+          "description": "Default value. Supports ${NAME} references to other ARGs in the same package."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Whether a value is required; defaults to false."
+        },
+        "validate": {
+          "type": "string",
+          "description": "Regular expression the resolved value must match."
+        },
+        "enum": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Allowed literal values for type enum."
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          },
+          "description": "Named choices resolved to their values."
+        },
+        "allow_custom": {
+          "type": "boolean",
+          "description": "Whether values outside choices are accepted; defaults to true."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "enum"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "enum"
+            ],
+            "properties": {
+              "enum": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "secret"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "const": ""
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "allow_custom": {
+                "const": false
+              }
+            },
+            "required": [
+              "allow_custom"
+            ]
+          },
+          "then": {
+            "required": [
+              "choices"
+            ],
+            "properties": {
+              "choices": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Choice name displayed to the user."
+        },
+        "value": {
+          "type": "string",
+          "description": "Resolved value selected by this choice."
+        }
+      }
+    }
+  }
+}

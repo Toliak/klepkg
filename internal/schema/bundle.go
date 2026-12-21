@@ -26,6 +26,12 @@ var bundleSchemaJSON []byte
 //go:embed info.schema.json
 var infoSchemaJSON []byte
 
+//go:embed arg.schema.json
+var argSchemaJSON []byte
+
+//go:embed bundle-config.schema.json
+var bundleConfigSchemaJSON []byte
+
 func compileEmbeddedSchema(name string, data []byte) func() (*jsonschema.Schema, error) {
 	return sync.OnceValues(func() (*jsonschema.Schema, error) {
 		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
@@ -42,6 +48,8 @@ func compileEmbeddedSchema(name string, data []byte) func() (*jsonschema.Schema,
 
 var compileBundleSchema = compileEmbeddedSchema("bundle.schema.json", bundleSchemaJSON)
 var compileInfoSchema = compileEmbeddedSchema("info.schema.json", infoSchemaJSON)
+var compileArgSchema = compileEmbeddedSchema("arg.schema.json", argSchemaJSON)
+var compileBundleConfigSchema = compileEmbeddedSchema("bundle-config.schema.json", bundleConfigSchemaJSON)
 
 // BundleSchemaJSON returns a copy of the embedded JSON Schema for bundle.yaml.
 func BundleSchemaJSON() []byte {
@@ -51,6 +59,17 @@ func BundleSchemaJSON() []byte {
 // InfoSchemaJSON returns a copy of the embedded JSON Schema for package INFO.yaml.
 func InfoSchemaJSON() []byte {
 	return bytes.Clone(infoSchemaJSON)
+}
+
+// ArgSchemaJSON returns a copy of the embedded JSON Schema for package ARG.yaml.
+func ArgSchemaJSON() []byte {
+	return bytes.Clone(argSchemaJSON)
+}
+
+// BundleConfigSchemaJSON returns a copy of the embedded JSON Schema for
+// bundle-config.yaml.
+func BundleConfigSchemaJSON() []byte {
+	return bytes.Clone(bundleConfigSchemaJSON)
 }
 
 // DecodeBundleFile validates bundle.yaml against the embedded schema and then
@@ -63,6 +82,18 @@ func DecodeBundleFile(path string, out any) error {
 // then strictly decodes it into out.
 func DecodeInfoFile(path string, out any) error {
 	return decodeSchemaFile(path, compileInfoSchema, out)
+}
+
+// DecodeArgFile validates package ARG.yaml against the embedded schema and then
+// strictly decodes it into out.
+func DecodeArgFile(path string, out any) error {
+	return decodeSchemaFile(path, compileArgSchema, out)
+}
+
+// DecodeBundleConfigFile validates bundle-config.yaml against the embedded
+// schema and then strictly decodes it into out.
+func DecodeBundleConfigFile(path string, out any) error {
+	return decodeSchemaFile(path, compileBundleConfigSchema, out)
 }
 
 func decodeSchemaFile(path string, compile func() (*jsonschema.Schema, error), out any) error {
@@ -86,6 +117,18 @@ func ValidateBundle(path string, data []byte) error {
 // the embedded package INFO schema.
 func ValidateInfo(path string, data []byte) error {
 	return validateEmbedded(path, data, compileInfoSchema)
+}
+
+// ValidateArg parses data as a single YAML document and validates it against
+// the embedded package ARG schema.
+func ValidateArg(path string, data []byte) error {
+	return validateEmbedded(path, data, compileArgSchema)
+}
+
+// ValidateBundleConfig parses data as a single YAML document and validates it
+// against the embedded bundle-config schema.
+func ValidateBundleConfig(path string, data []byte) error {
+	return validateEmbedded(path, data, compileBundleConfigSchema)
 }
 
 func validateEmbedded(path string, data []byte, compile func() (*jsonschema.Schema, error)) error {

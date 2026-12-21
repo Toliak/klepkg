@@ -6,7 +6,7 @@ Settled decisions:
 
 - Implementation language is **Go**, released as a static binary (`CGO_ENABLED=0`) for `linux/amd64` and `linux/arm64`.
 - The tool is distributed as an architecture-specific static binary verified by SHA-256; see `../kle-oss-bundle/TODO.md` for the bootstrap contract.
-- CLI surface: `init`, `configure`, `check`, `generate`, `schema [bundle|info]` (`--version` and `--help` included).
+- CLI surface: `init`, `configure`, `check`, `generate`, `schema [bundle|info|arg|bundle-config]` (`--version` and `--help` included).
 - Shared decisions and deferrals collected from the three TODOs are recorded in `docs/design.md` §16; this file lists tool-specific tasks only.
 
 ## Go conventions (mandatory)
@@ -35,7 +35,7 @@ Settled decisions:
 - [x] Reject malformed YAML, duplicate keys, unknown fields, and unsupported schema versions.
 - [x] Produce errors that identify the file and, where possible, YAML location and package/target.
 - [x] Add golden fixtures for valid and invalid inputs.
-- [x] Make the embedded `bundle.schema.json` and `info.schema.json` the structural source of truth at runtime and expose them with `klepkg schema [bundle|info]`.
+- [x] Make the embedded `bundle.schema.json`, `info.schema.json`, `arg.schema.json`, and `bundle-config.schema.json` the structural source of truth at runtime and expose them with `klepkg schema [bundle|info|arg|bundle-config]`.
 
 ## Loading and resolution (shared by `check` and `generate`)
 
@@ -60,7 +60,7 @@ Settled decisions:
 - [x] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [x] `check`: read-only, offline, no Podman, no writes.
 - [x] `generate`: run exactly the same validation, then emit the Makefile and build helper; offline, no Podman, no Make, no builds.
-- [x] `schema [bundle|info]`: print an embedded JSON Schema to stdout without reading bundle state.
+- [x] `schema [bundle|info|arg|bundle-config]`: print an embedded JSON Schema to stdout without reading bundle state.
 - [x] Support bundle composition via optional `bundles:` entries with explicit local/git child bundles and explicit package/environment imports (`name` + optional `local_name`), recursive `init`/lock/workspace materialization, flattened resolver remapping, inherited namespaced config defaults with parent overrides, cycle/collision/unresolved-reference errors, and offline initialized loading.
 - [x] Use temporary files plus atomic renames; a failed `generate` must leave the previous valid Makefile untouched.
 

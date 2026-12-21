@@ -1,17 +1,21 @@
 # Bundle and package format
 
-`bundle.yaml` and package `INFO.yaml` are validated against embedded draft
-2020-12 JSON Schemas (`internal/schema/bundle.schema.json` and
-`internal/schema/info.schema.json`), which are the structural source of truth
-for unknown fields, required properties, name patterns, enums, target base
-alternatives, output-type constraints, and local/git repository conditions.
-The loader/resolver additionally enforces semantic rules that JSON Schema
-cannot express, such as duplicate names, references between selected packages,
-and path safety. `klepkg schema [bundle|info]` works outside a bundle and writes
-the exact embedded schema to stdout, for example:
+`bundle.yaml`, package `INFO.yaml` and `ARG.yaml`, and `bundle-config.yaml`
+are validated against embedded draft 2020-12 JSON Schemas
+(`internal/schema/bundle.schema.json`, `info.schema.json`, `arg.schema.json`,
+and `bundle-config.schema.json`), which are the structural source of truth for
+unknown fields, required properties, name patterns, enums, target base
+alternatives, output-type constraints, ARG definitions, and configuration
+values. The loader/resolver additionally enforces semantic rules that JSON
+Schema cannot express, such as duplicate names, references between selected
+packages, reserved ARG names, regex compilation, and path safety.
+`klepkg schema [bundle|info|arg|bundle-config]` works outside a bundle and
+writes the exact embedded schema to stdout, for example:
 
 ```sh
 ./klepkgw klepkg:schema info > info.schema.json
+./klepkgw klepkg:schema arg > arg.schema.json
+./klepkgw klepkg:schema bundle-config > bundle-config.schema.json
 ```
 
 ## Bundle files

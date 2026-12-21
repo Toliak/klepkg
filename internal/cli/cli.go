@@ -75,7 +75,7 @@ Commands:
   configure   Collect environment values
   check       Validate the bundle without writing
   generate    Validate and write generated/Makefile
-  schema [bundle|info]  Print an embedded JSON Schema to stdout`)
+  schema [bundle|info|arg|bundle-config]  Print an embedded JSON Schema to stdout`)
 }
 
 func (r Runner) runSchema(args []string) int {
@@ -98,8 +98,12 @@ func (r Runner) runSchema(args []string) int {
 		data = schema.BundleSchemaJSON()
 	case "info":
 		data = schema.InfoSchemaJSON()
+	case "arg":
+		data = schema.ArgSchemaJSON()
+	case "bundle-config":
+		data = schema.BundleConfigSchemaJSON()
 	default:
-		fmt.Fprintf(r.Stderr, "klepkg schema: unknown schema %q (want bundle or info)\n", document)
+		fmt.Fprintf(r.Stderr, "klepkg schema: unknown schema %q (want bundle, info, arg, or bundle-config)\n", document)
 		return ExitUsage
 	}
 	if _, err := r.Stdout.Write(data); err != nil {

@@ -11,6 +11,13 @@ platform.
 
 Variable definitions live in each selected package's `ARG.yaml` and are scoped
 as `<local-package>/<ARG>`. No secret value belongs in committed files.
+Embedded JSON Schemas for `ARG.yaml` and `bundle-config.yaml` can be printed
+outside a bundle for editor tooling:
+
+```sh
+./klepkgw klepkg:schema arg > arg.schema.json
+./klepkgw klepkg:schema bundle-config > bundle-config.schema.json
+```
 
 ## Package arguments
 

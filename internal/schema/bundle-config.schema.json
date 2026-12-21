@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "klepkg bundle configuration values",
+  "description": "Committed non-secret configuration values and wiring for a klepkg bundle.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "values"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1,
+      "description": "Bundle configuration schema version."
+    },
+    "values": {
+      "type": "object",
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Non-secret values keyed by bundle-local name or <local-package>/<ARG>; values may contain ${...} references."
+    }
+  }
+}

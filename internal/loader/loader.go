@@ -235,7 +235,7 @@ func LoadValuesFile(path string, secret bool) (map[string]string, error) {
 		return map[string]string{}, nil
 	}
 	var cf model.ConfigFile
-	if err := schema.Decode(path, data, &cf); err != nil {
+	if err := schema.DecodeBundleConfigFile(path, &cf); err != nil {
 		if secret {
 			return nil, fmt.Errorf("parse %s: invalid secrets file", path)
 		}
