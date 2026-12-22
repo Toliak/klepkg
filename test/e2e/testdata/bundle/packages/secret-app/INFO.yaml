@@ -1,0 +1,13 @@
+schema: 1
+name: secret-app
+version: "1.0.0"
+revision: "1"
+containerfiles:
+  - file: Containerfile
+    family: alpine
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+outputs:
+  data:
+    path: /out/secret-app.txt
+    filename: secret-app.txt

@@ -57,7 +57,7 @@ environments as namespaced inherited defaults: child bundle-local values appear
 as `<bundle-alias>.<VALUE>` and child package values map to the parent's
 imported local package name. References in inherited expressions are remapped
 accordingly. The parent `bundle-config.yaml` overrides inherited values; child
-secret files are never read.
+secret stores are never read.
 
 
 ```yaml
@@ -86,7 +86,7 @@ preserve comments or hand-authored formatting.
 `./klepkgw klepkg:configure` runs `klepkg configure` directly on the host. It
 loads package `ARG.yaml` definitions, prompts for package variables not
 supplied by expressions, updates non-secret values in `bundle-config.yaml`, and
-writes `.bundle/config.secrets` when secret values are provided. It preserves
+writes secret values to `.bundle/secrets/<local-package>/<ARG>` files. It preserves
 bundle-local and `${...}` wiring entries, but rewrites `bundle-config.yaml`
 deterministically: hand-authored comments and formatting are not preserved.
 Re-runs are idempotent and use existing answers as defaults.
@@ -108,11 +108,37 @@ variable is not already configured.
 
 ## Secrets
 
-Secret values are written to the ignored `.bundle/config.secrets` with mode
-`0600` and are never stored in `bundle-config.yaml`. Secrets are never written
-into ARG values, generated Makefiles, build manifests, logs, or other committed
-files. Package arguments whose type is `secret` are rejected during
-`check`/`generate` until a non-ARG secret mechanism exists, so secrets never
-become ordinary build ARGs.
+Secret values are stored one file per secret at
+`.bundle/secrets/<local-package>/<ARG>` with `0600` file permissions and `0700`
+directories under an ignored `.bundle/` directory. Each file contains the exact
+secret bytes, without trimming. `configure` writes and reconciles these files
+atomically; an external mechanism may also populate them at runtime. Secrets
+are never stored in `bundle-config.yaml`.
 
-`configure` is local: no network access, no Podman, no builds.
+Package arguments whose type is `secret` are not passed as build ARGs. The
+generated helper stages them into a named `klepkg_secrets` build context and
+recipes consume them with a read-only bind mount:
+
+```dockerfile
+RUN --mount=type=bind,from=klepkg_secrets,source=TOKEN,target=/run/secrets/TOKEN,ro \
+    tool --token-file /run/secrets/TOKEN ...
+```
+
+The mount id is the package-local ARG name; the bundle-local name and secret
+path never need to appear in the package recipe. Optional unset secrets are
+exposed as empty files in the staged context; missing required secrets fail
+validation and builds.
+
+Podman/Buildah includes bind-mount source checksums in `RUN` cache keys, so
+changing a secret invalidates only the secret-using `RUN` and downstream layers
+while earlier layers stay cached; no `--no-cache` is required. Secret content
+checksums may appear in local intermediate cache metadata.
+
+Image-output packages that declare secrets emit an unconditional warning during
+`check`/`generate` and when built. The tool cannot verify that a multi-stage
+recipe's final image rootfs is free of secret material, so it does not attempt
+to restrict or suppress the warning.
+
+Secret values are never written into ARG values, generated Makefiles, build
+manifests, logs, or other committed files. `configure` is local: no network
+access, no Podman, no builds.

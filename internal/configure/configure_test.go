@@ -222,12 +222,26 @@ func TestRunKeepsSecretsSeparate(t *testing.T) {
 		t.Fatalf("unexpected config path %s", configPath(root))
 	}
 
-	info, err := os.Stat(secretsPath(root))
+	info, err := os.Stat(secretPath(root, "app/TOKEN"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("secrets file mode = %o, want 0600", perm)
+		t.Fatalf("secret file mode = %o, want 0600", perm)
+	}
+	dirInfo, err := os.Stat(secretsDir(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := dirInfo.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("secret dir mode = %o, want 0700", perm)
+	}
+	secretData, err := os.ReadFile(secretPath(root, "app/TOKEN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(secretData) != "s3cr3t" {
+		t.Fatalf("secret content = %q", secretData)
 	}
 
 	values, err := LoadValues(root)
@@ -247,8 +261,32 @@ func TestRunSkipsSecretsFileWhenUnused(t *testing.T) {
 	if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(secretsPath(root)); !os.IsNotExist(err) {
-		t.Fatalf("secrets file should not exist, stat error = %v", err)
+	if _, err := os.Stat(secretsDir(root)); !os.IsNotExist(err) {
+		t.Fatalf("secrets directory should not exist, stat error = %v", err)
+	}
+}
+
+func TestRunRemovesStaleSecretFiles(t *testing.T) {
+	root := t.TempDir()
+	writeBundle(t, root, "args:\n  TOKEN:\n    type: secret\n")
+	writeFile(t, secretPath(root, "app/TOKEN"), "old-token")
+	writeFile(t, secretPath(root, "app/STALE"), "stale")
+
+	if err := Run(Options{Root: root, Input: strings.NewReader("new-token\n"), Output: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	values, err := LoadValues(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["app/TOKEN"] != "new-token" {
+		t.Fatalf("TOKEN = %q", values["app/TOKEN"])
+	}
+	if _, ok := values["app/STALE"]; ok {
+		t.Fatalf("stale secret was not removed: %#v", values)
+	}
+	if _, err := os.Stat(secretPath(root, "app/STALE")); !os.IsNotExist(err) {
+		t.Fatalf("stale secret file still exists: %v", err)
 	}
 }
 

@@ -168,6 +168,7 @@ type Plan struct {
 	Nodes         map[string]*Node
 	Order         []string
 	PrereqFiles   []string
+	Warnings      []string
 }
 
 type Node struct {
@@ -187,8 +188,15 @@ type Node struct {
 	OutputType       string
 	Containerfile    string
 	Args             map[string]string
+	Secrets          map[string]SecretRef
 	Outputs          map[string]Output
 	Dependencies     []ArtifactRef
+}
+
+type SecretRef struct {
+	Path     string
+	Required bool
+	Present  bool
 }
 
 type BaseImageSource struct {

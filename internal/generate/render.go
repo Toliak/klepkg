@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/toliak/klepkg/internal/model"
@@ -39,6 +40,13 @@ type contextSpec struct {
 	Dir   string
 }
 
+type secretSpec struct {
+	Name     string
+	Path     string
+	Required bool
+	Present  bool
+}
+
 type nodeData struct {
 	Node             *model.Node
 	Work             string
@@ -51,6 +59,7 @@ type nodeData struct {
 	ImageTag         string
 	Prereqs          []string
 	Artifacts        []artifactSpec
+	Secrets          []secretSpec
 	Deps             []depSpec
 	Contexts         []contextSpec
 }
@@ -221,6 +230,13 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 		artifacts[0].JSONPrefix = artifactManifestPrefix(artifacts[0])
 	}
 
+	secrets, secretPrereqs, err := prepareSecrets(node)
+	if err != nil {
+		return nil, err
+	}
+	nd.Secrets = secrets
+	nd.Prereqs = append(nd.Prereqs, secretPrereqs...)
+
 	deps, contexts, depStamps, err := prepareDeps(plan, node, work)
 	if err != nil {
 		return nil, err
@@ -278,6 +294,55 @@ func prepareArtifacts(node *model.Node) ([]artifactSpec, error) {
 		result = append(result, spec)
 	}
 	return result, nil
+}
+
+func prepareSecrets(node *model.Node) ([]secretSpec, []string, error) {
+	if len(node.Secrets) == 0 {
+		return nil, nil, nil
+	}
+	names := make([]string, 0, len(node.Secrets))
+	for name := range node.Secrets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	secrets := make([]secretSpec, 0, len(names))
+	var prereqs []string
+	for _, name := range names {
+		if err := validateComponent("secret", name); err != nil {
+			return nil, nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
+		}
+		ref := node.Secrets[name]
+		if err := validateSecretPath(ref.Path); err != nil {
+			return nil, nil, fmt.Errorf("generate: node %q secret %q: %w", node.ID, name, err)
+		}
+		secrets = append(secrets, secretSpec{
+			Name:     name,
+			Path:     ref.Path,
+			Required: ref.Required,
+			Present:  ref.Present,
+		})
+		if ref.Present {
+			prereqs = append(prereqs, ref.Path)
+		}
+	}
+	return secrets, prereqs, nil
+}
+
+func validateSecretPath(value string) error {
+	if value == "" {
+		return fmt.Errorf("secret path must not be empty")
+	}
+	if filepath.IsAbs(value) || strings.HasPrefix(value, "/") {
+		return fmt.Errorf("secret path %q must be relative to the bundle root", value)
+	}
+	clean := path.Clean(value)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return fmt.Errorf("secret path %q escapes the bundle root", value)
+	}
+	if strings.ContainsRune(value, '\x00') || strings.ContainsAny(value, "\r\n") {
+		return fmt.Errorf("secret path %q contains an unsafe character", value)
+	}
+	return nil
 }
 
 func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []contextSpec, []string, error) {
@@ -440,8 +505,8 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString("#\n")
 	b.WriteString("# This file is deterministic and non-recursive. It parses no YAML, invokes\n")
 	b.WriteString("# neither klepkg nor Git, and does not recurse into make. Required host\n")
-	b.WriteString("# utilities: make, local Podman with --build-context and --output, sh,\n")
-	b.WriteString("# coreutils and sha256sum.\n")
+	b.WriteString("# utilities: make, local Podman with --build-context, bind mounts and --output,\n")
+	b.WriteString("# sh, coreutils and sha256sum.\n")
 	b.WriteString("\n")
 	b.WriteString("SHELL := /bin/sh\n")
 	b.WriteString(".ONESHELL:\n")
@@ -629,6 +694,9 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 	sort.Strings(argNames)
 	for _, name := range argNames {
 		writeRecipeArg(b, "--arg", name+"="+nd.Node.Args[name])
+	}
+	for _, secret := range nd.Secrets {
+		writeRecipeArg(b, "--secret", secret.Name, secret.Path, strconv.FormatBool(secret.Required))
 	}
 	for _, artifact := range nd.Artifacts {
 		writeRecipeArg(b, "--artifact", artifact.Name, artifact.Mode, artifact.Path, artifact.PublishedRel, artifact.JSONPrefix)

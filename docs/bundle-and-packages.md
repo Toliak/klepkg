@@ -31,6 +31,7 @@ writes the exact embedded schema to stdout, for example:
 - `klepkgw.conf` — shell-compatible tool version, release URL, and
   per-architecture hashes
 - `.tool/klepkg` — ignored downloaded tool
+- `.bundle/secrets/<local-package>/<ARG>` — ignored per-secret files, mode `0600`
 - `packages/` — optional bundle-local packages
 - `bundles/` — optional bundle-local child bundles
 - `generated/Makefile` and `generated/klepkg-build.sh` — generated build files
@@ -43,7 +44,11 @@ Package selections live under each repository in `bundle.yaml` and form the
 exhaustive set of packages in the build plan. Build dependencies are not
 selected automatically: every transitive dependency must also be listed.
 Packages present in a repository but omitted from the bundle are ignored.
-`repositories.lock` pins external repository revisions.
+`repositories.lock` pins external repository revisions. Secret-typed package
+arguments live in `.bundle/secrets/<local-package>/<ARG>` and are consumed by
+recipe `RUN --mount=type=bind,from=klepkg_secrets,source=<ARG>,...` instructions;
+image-output packages that declare secrets emit an unconditional warning because
+the tool cannot verify the final image rootfs is clean.
 
 A package selection may set `path` to a repository-relative directory such as
 `github/ls-go`; when omitted it defaults to `name`. `name` remains the package
@@ -162,7 +167,11 @@ only the artifacts it needs.
 
 `klepkg generate` writes `generated/Makefile` and its deterministic sibling
 `generated/klepkg-build.sh`. The Makefile contains the resolved graph, stamp
-prerequisites, and per-node build invocations; the helper owns cleanup, Podman
-invocation, output validation, file copying, manifest generation, and atomic
-publication. No archiving is performed on the host. Both files execute without
-`klepkg` and must not be edited by hand.
+prerequisites, and per-node build invocations; the helper owns cleanup, secret
+context staging, Podman invocation, output validation, file copying, manifest
+generation, and atomic publication. No archiving is performed on the host. Both
+files execute without `klepkg` and must not be edited by hand. Packages with
+secret arguments receive them through a staged `klepkg_secrets` named build
+context and read-only bind mounts, never as build ARGs; secret files are stamp
+prerequisites and Podman's bind-mount checksum handles per-`RUN` cache
+invalidation.

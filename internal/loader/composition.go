@@ -143,7 +143,7 @@ func loadScope(root string, aliases []string, lockRepos map[string]model.LockedR
 	}
 
 	ownConfigPath := filepath.Join(root, BundleConfigFileName)
-	ownConfig, err := LoadValuesFile(ownConfigPath, false)
+	ownConfig, err := LoadValuesFile(ownConfigPath)
 	if err != nil {
 		return nil, err
 	}

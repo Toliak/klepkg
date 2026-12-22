@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,12 +15,12 @@ import (
 )
 
 const (
-	BundleFileName        = "bundle.yaml"
-	BundleConfigFileName  = "bundle-config.yaml"
-	LockFileName          = "repositories.lock"
-	BundleStateDir        = ".bundle"
-	ConfigSecretsFileName = "config.secrets"
-	ExternalReposDir      = ".packages"
+	BundleFileName       = "bundle.yaml"
+	BundleConfigFileName = "bundle-config.yaml"
+	LockFileName         = "repositories.lock"
+	BundleStateDir       = ".bundle"
+	SecretsDirName       = "secrets"
+	ExternalReposDir     = ".packages"
 )
 
 // Bundle is the fully decoded bundle-level configuration used by the resolver.
@@ -32,8 +33,8 @@ type Bundle struct {
 	Lock   model.LockFile
 
 	// ConfigValues and SecretValues hold raw values from the root
-	// bundle-config.yaml and the ignored root secrets file. Secret values are
-	// never included in diagnostics.
+	// bundle-config.yaml and the ignored root secrets directory. Secret values
+	// are never included in diagnostics.
 	ConfigValues map[string]string
 	SecretValues map[string]string
 
@@ -205,11 +206,11 @@ func Load(root string) (*Bundle, error) {
 		return nil, err
 	}
 
-	b.ConfigValues, err = LoadValuesFile(filepath.Join(root, BundleConfigFileName), false)
+	b.ConfigValues, err = LoadValuesFile(filepath.Join(root, BundleConfigFileName))
 	if err != nil {
 		return nil, err
 	}
-	b.SecretValues, err = LoadValuesFile(filepath.Join(root, BundleStateDir, ConfigSecretsFileName), true)
+	b.SecretValues, err = LoadSecretValues(root)
 	if err != nil {
 		return nil, err
 	}
@@ -222,8 +223,8 @@ func Load(root string) (*Bundle, error) {
 }
 
 // LoadValuesFile reads a schema-versioned values file. A missing file yields an
-// empty map. When secret is true, parse errors never include file contents.
-func LoadValuesFile(path string, secret bool) (map[string]string, error) {
+// empty map.
+func LoadValuesFile(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]string{}, nil
@@ -236,9 +237,6 @@ func LoadValuesFile(path string, secret bool) (map[string]string, error) {
 	}
 	var cf model.ConfigFile
 	if err := schema.DecodeBundleConfigFile(path, &cf); err != nil {
-		if secret {
-			return nil, fmt.Errorf("parse %s: invalid secrets file", path)
-		}
 		return nil, err
 	}
 	if err := schema.RequireVersion(path, cf.Schema, "config"); err != nil {
@@ -248,6 +246,66 @@ func LoadValuesFile(path string, secret bool) (map[string]string, error) {
 		return map[string]string{}, nil
 	}
 	return cf.Values, nil
+}
+
+// SecretRelativePath returns the bundle-root-relative path for one secret.
+func SecretRelativePath(localPackage, arg string) string {
+	return path.Join(BundleStateDir, SecretsDirName, localPackage, arg)
+}
+
+// SecretFilePath returns the on-disk path for one secret.
+func SecretFilePath(root, localPackage, arg string) string {
+	return filepath.Join(root, BundleStateDir, SecretsDirName, localPackage, arg)
+}
+
+// SecretsDir returns the root of the top-level secret store.
+func SecretsDir(root string) string {
+	return filepath.Join(root, BundleStateDir, SecretsDirName)
+}
+
+// LoadSecretValues reads the per-secret files under the bundle root. Files are
+// keyed as <local-package>/<ARG>; missing stores yield an empty map. Errors
+// include paths but never file contents.
+func LoadSecretValues(root string) (map[string]string, error) {
+	dir := SecretsDir(root)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", dir, err)
+	}
+	values := map[string]string{}
+	for _, localEntry := range entries {
+		local := localEntry.Name()
+		localPath := filepath.Join(dir, local)
+		if !localEntry.IsDir() || localEntry.Type()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s: unexpected secret store entry %q", localPath, local)
+		}
+		if !ValidName(local) {
+			return nil, fmt.Errorf("%s: invalid secret package name %q", localPath, local)
+		}
+		argEntries, err := os.ReadDir(localPath)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", localPath, err)
+		}
+		for _, argEntry := range argEntries {
+			arg := argEntry.Name()
+			argPath := filepath.Join(localPath, arg)
+			if !argEntry.Type().IsRegular() || argEntry.Type()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("%s: unexpected secret store entry %q", argPath, arg)
+			}
+			if !ValidName(arg) {
+				return nil, fmt.Errorf("%s: invalid secret argument name %q", argPath, arg)
+			}
+			data, err := os.ReadFile(argPath)
+			if err != nil {
+				return nil, fmt.Errorf("read %s: %w", argPath, err)
+			}
+			values[local+"/"+arg] = string(data)
+		}
+	}
+	return values, nil
 }
 
 // RepositoryPath returns the on-disk directory that holds a repository's

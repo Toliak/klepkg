@@ -125,6 +125,11 @@ func TestRenderRejectsUnsafeNames(t *testing.T) {
 			n.Dependencies[0].DependencyName = "../escape"
 		}},
 		{"missing explicit containerfile", func(p *model.Plan) { p.Nodes[p.Order[0]].Containerfile = "" }},
+		{"escaping secret path", func(p *model.Plan) {
+			p.Nodes[p.Order[0]].Secrets = map[string]model.SecretRef{
+				"TOKEN": {Path: "../escape", Required: true},
+			}
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -181,6 +186,49 @@ func TestRenderDeterministic(t *testing.T) {
 	} {
 		if !bytes.Contains(first, []byte(want)) {
 			t.Fatalf("Render output missing %q:\n%s", want, first)
+		}
+	}
+}
+
+func TestRenderSecretsUseBindContextMetadata(t *testing.T) {
+	plan := testPlan(t)
+	node := plan.Nodes[plan.Order[0]]
+	node.Secrets = map[string]model.SecretRef{
+		"TOKEN": {Path: ".bundle/secrets/base/TOKEN", Required: true, Present: true},
+		"EMPTY": {Path: ".bundle/secrets/base/EMPTY", Required: false, Present: false},
+	}
+	rendered, err := Render(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rendered)
+	for _, want := range []string{
+		"--secret 'EMPTY' '.bundle/secrets/base/EMPTY' 'false'",
+		"--secret 'TOKEN' '.bundle/secrets/base/TOKEN' 'true'",
+		".bundle/secrets/base/TOKEN",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("rendered Makefile missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, ".bundle/secrets/base/EMPTY .bundle") {
+		t.Fatalf("absent optional secret became a prerequisite:\n%s", text)
+	}
+	if strings.Contains(text, "--build-arg 'TOKEN=") || strings.Contains(text, "--no-cache") {
+		t.Fatalf("unexpected secret handling in Makefile:\n%s", text)
+	}
+	helper := string(RenderHelper())
+	for _, want := range []string{
+		`--build-context "klepkg_secrets=$secret_context"`,
+		"uses build secrets; klepkg cannot verify that the published OCI archive does not contain secret material",
+	} {
+		if !strings.Contains(helper, want) {
+			t.Fatalf("helper missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"--no-cache", "--omit-history"} {
+		if strings.Contains(helper, unwanted) || strings.Contains(text, unwanted) {
+			t.Fatalf("unexpected %q in rendered output", unwanted)
 		}
 	}
 }

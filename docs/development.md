@@ -1,8 +1,8 @@
 # Development
 
 Requirements: Go (see `go.mod`), a POSIX shell, coreutils, `sha256sum`, `curl`
-or `wget`, Make, local Podman supporting `--build-context` and `--output`, and
-for the end-to-end suite `uv` with Python 3.13. No host archive tools are
+or `wget`, Make, local Podman supporting `--build-context`, read-only bind
+mounts, and `--output`, and for the end-to-end suite `uv` with Python 3.13. No host archive tools are
 required; packages create archives inside their Containerfile. No Git CLI is
 required: repository materialization uses pure-Go go-git v6 and supports SHA-1
 and SHA-256 repositories.
@@ -46,8 +46,9 @@ dependency chains, multiple artifacts, raw passthrough, bundle-local renaming
 and dependency context aliases, explicit Containerfile selection, artifact-only
 exports, package-built base images, composed child bundle imports with inherited
 configuration and overrides, mixed build-environment selection, cross-environment
-dependencies, all-packages/TARGET=all builds, no-op rebuilds, target-specific
-rebuilds, and failed build cleanup.
+dependencies, secret bind-mount builds with cache-aware secret rotation, image
+output secret warnings, all-packages/TARGET=all builds, no-op rebuilds,
+target-specific rebuilds, and failed build cleanup.
 
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
 environment-supplied `KLEPKG_FILE` re-copying without checksum verification,

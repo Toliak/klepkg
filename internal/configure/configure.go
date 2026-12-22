@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -34,11 +36,11 @@ func Run(opts Options) error {
 		return err
 	}
 
-	existing, err := loader.LoadValuesFile(configPath(opts.Root), false)
+	existing, err := loader.LoadValuesFile(configPath(opts.Root))
 	if err != nil {
 		return err
 	}
-	existingSecrets, err := loader.LoadValuesFile(secretsPath(opts.Root), true)
+	existingSecrets, err := loader.LoadSecretValues(opts.Root)
 	if err != nil {
 		return err
 	}
@@ -126,7 +128,7 @@ func Run(opts Options) error {
 	}
 
 	configFile := configPath(opts.Root)
-	secretFile := secretsPath(opts.Root)
+	secretDir := secretsDir(opts.Root)
 	effective := map[string]string{}
 	for key, value := range defs.inherited {
 		effective[key] = value
@@ -134,27 +136,25 @@ func Run(opts Options) error {
 	for key, value := range nonSecret {
 		effective[key] = value
 	}
-	if _, err := loader.ResolveConfiguration(defs.variables, effective, secrets, configFile, secretFile); err != nil {
+	if _, err := loader.ResolveConfiguration(defs.variables, effective, secrets, configFile, secretDir); err != nil {
 		return err
 	}
 
 	if err := writeConfig(configFile, nonSecret, 0o644); err != nil {
 		return err
 	}
-	if len(secrets) > 0 {
-		if err := writeConfig(secretFile, secrets, 0o600); err != nil {
-			return err
-		}
+	if err := writeSecrets(opts.Root, secrets); err != nil {
+		return err
 	}
 	return nil
 }
 
 func LoadValues(root string) (map[string]string, error) {
-	nonSecret, err := loader.LoadValuesFile(configPath(root), false)
+	nonSecret, err := loader.LoadValuesFile(configPath(root))
 	if err != nil {
 		return nil, err
 	}
-	secrets, err := loader.LoadValuesFile(secretsPath(root), true)
+	secrets, err := loader.LoadSecretValues(root)
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +208,117 @@ func readLine(reader *bufio.Reader) (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(line, "\r\n"), err
+}
+
+func writeSecrets(root string, values map[string]string) error {
+	dir := secretsDir(root)
+	if len(values) == 0 {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("remove %s: %w", dir, err)
+		}
+		return nil
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if !loader.ValidVariableRef(key) || !strings.Contains(key, "/") {
+			return fmt.Errorf("invalid secret variable %q", key)
+		}
+		if err := writeSecretFile(secretPath(root, key), []byte(values[key])); err != nil {
+			return err
+		}
+	}
+	var staleFiles []string
+	var dirs []string
+	if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == dir {
+			return nil
+		}
+		if d.IsDir() {
+			dirs = append(dirs, p)
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		if _, ok := values[filepath.ToSlash(rel)]; !ok {
+			staleFiles = append(staleFiles, p)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("scan %s: %w", dir, err)
+	}
+	for _, p := range staleFiles {
+		if err := os.Remove(p); err != nil {
+			return fmt.Errorf("remove stale secret %s: %w", p, err)
+		}
+	}
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, p := range dirs {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			if entries, readErr := os.ReadDir(p); readErr == nil && len(entries) == 0 {
+				return fmt.Errorf("remove stale secret directory %s: %w", p, err)
+			}
+		}
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("set permissions on %s: %w", dir, err)
+	}
+	return nil
+}
+
+func writeSecretFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("set permissions on %s: %w", dir, err)
+	}
+	if err := os.Chmod(filepath.Dir(dir), 0o700); err != nil {
+		return fmt.Errorf("set permissions on %s: %w", filepath.Dir(dir), err)
+	}
+	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+		if info, statErr := os.Stat(path); statErr == nil && info.Mode().Perm() != 0o600 {
+			if err := os.Chmod(path, 0o600); err != nil {
+				return fmt.Errorf("set permissions on %s: %w", path, err)
+			}
+		}
+		return nil
+	}
+	tmp, err := os.CreateTemp(dir, ".secret-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temporary file for %s: %w", path, err)
+	}
+	tmpName := tmp.Name()
+	discard := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		discard()
+		return fmt.Errorf("set permissions on %s: %w", tmpName, err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		discard()
+		return fmt.Errorf("write %s: %w", tmpName, err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("close %s: %w", tmpName, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	return nil
 }
 
 func writeConfig(path string, values map[string]string, mode os.FileMode) error {

@@ -101,6 +101,7 @@ package-bundle/
 ├── klepkgw.conf              # shell-compatible tool version/URL/hash pins
 ├── klepkgw                    # stable handwritten host entry point
 ├── .tool/klepkg               # ignored downloaded tool
+├── .bundle/secrets/           # ignored per-secret files <package>/<ARG>
 ├── packages/                  # optional bundle-local packages
 ├── bundles/                   # optional bundle-local child bundles
 ├── generated/Makefile         # generated build graph and node invocations
@@ -230,7 +231,16 @@ The version constraint is illustrative; `allow_cross_environment` is optional an
 
 Describes build ARGs understood by the tool, including expected names, defaults, and validation. `BASE_IMAGE`, `KLEPKG_BUILD_*`, and `KLEPKG_ARTIFACT_*` are reserved tool-provided values and may not be declared by packages.
 
-Secret values must not be passed as ordinary build ARGs. A secret-mount mechanism can be designed if required.
+Secret values must never be passed as ordinary build ARGs. Package arguments declared with `type: secret` are provided to builds through a read-only bind mount from the dedicated `klepkg_secrets` build context:
+
+```dockerfile
+RUN --mount=type=bind,from=klepkg_secrets,source=TOKEN,target=/run/secrets/TOKEN,ro \
+    tool --token-file /run/secrets/TOKEN ...
+```
+
+The mount id is the package-local ARG name, so packages remain independent of bundle-local names. Secret files live in ignored `.bundle/secrets/<local-package>/<ARG>` and are never copied into generated build files. Buildah includes bind-mount source checksums in `RUN` history/cache keys, so changing a secret invalidates only the secret-using `RUN` and its downstream layers while earlier layers remain cached.
+
+Image-output packages that declare secrets emit an unconditional warning during `check`/`generate` and when built, because the tool cannot determine whether a multi-stage recipe copies secret material into the published image rootfs. Secret checksums in local cache metadata are acceptable; the warning is not suppressed by omitting image history.
 
 ## 7. Artifact handoff between builds
 
@@ -245,6 +255,8 @@ Dependency packages are exposed through named Podman build contexts. For a depen
 The package Containerfile consumes it with `COPY --from=deps_lib ...` or `RUN --mount=from=deps_lib ...`. Artifacts are delivered as published files at `<artifact>/<filename>`. The tool does not copy or pre-extract dependency trees into a merged host context or into the package's main build context. A recipe that needs the contents of an archive unpacks it explicitly, subject to the package's own tooling.
 
 Bundle-side rename rules make the context alias independent of the resolved local package name: a package keeps referring to the dependency name written in its `INFO.yaml`, while the bundle chooses which local package owns that name.
+
+Secret-typed package arguments are staged by the helper into a per-node `klepkg_secrets` named build context. Recipes consume them with `RUN --mount=type=bind,from=klepkg_secrets,source=<ARG>,target=/run/secrets/<ARG>,ro` and never as `--build-arg` values. Optional unset secrets appear as empty files in the staged context; required missing secrets fail the build.
 
 A package-built target base image is not passed as a `deps_*` build context. Its OCI archive is published by the source node, and consuming nodes load it before invoking Podman and receive `BASE_IMAGE` as the matching local reference; the source node stamp is an implicit prerequisite. Image outputs cannot be selected as ordinary build-dependency artifacts.
 
@@ -281,7 +293,7 @@ Each build node conceptually performs these steps:
 2. Use the package's `overlay/` directly as the main Podman build context (or an empty directory when there is no overlay).
 3. Pass each declared dependency package output directory as a named build context (`deps_<dependency-name>`); do not copy or extract it.
 4. Select the explicit Containerfile for `(family, artifact_platform, build_platform)` and pass it with `-f`.
-5. For `rootfs` packages, invoke local `podman build` with the selected environment's base image and build platform, resolved ARGs (including reserved target/build platform values), named contexts, and `--output type=local,dest=...`; the Containerfile's final stage must be artifact-only.
+5. For `rootfs` packages, invoke local `podman build` with the selected environment's base image and build platform, resolved non-secret ARGs (including reserved target/build platform values), named contexts, and `--output type=local,dest=...`; the Containerfile's final stage must be artifact-only.
 6. For `image` packages, build with a deterministic temporary tag, save an OCI archive into the staging area, and remove the temporary tag; the final stage is the image rootfs.
 7. Validate that every declared output exists in the exported root or image archive.
 8. Validate that each declared rootfs output is a regular file and copy it byte-identically to its published path, or publish the image archive. The tool performs no archiving on the host.
@@ -290,6 +302,8 @@ Each build node conceptually performs these steps:
 
 Temporary directories and atomic publication should prevent a failed build from looking successful. A failed build must not leave a valid-looking stamp or partially published output set. Build filesystem layout, cleanup, manifest emission, and output-copy mechanics live in a generated POSIX shell helper; changing a package or its definitions is still reflected in the generated dependency graph and stamp prerequisites.
 
+When a node declares secret arguments, the helper stages a temporary `klepkg_secrets` context (mode `0700`, files `0600`) and passes it with `--build-context`. It does not use `--no-cache`; cache correctness comes from Podman's bind-mount source checksums. Missing required secrets fail before Podman runs. Image-output nodes with secrets print an unconditional warning to stderr on every build.
+
 ### Incremental rebuilds
 
 A node should rebuild when its relevant inputs change, including:
@@ -297,7 +311,7 @@ A node should rebuild when its relevant inputs change, including:
 - package definition or overlay;
 - selected Containerfile;
 - target platform, build environment configuration, or base image;
-- resolved ARG values;
+- resolved non-secret ARG values and secret files used by the node;
 - dependency artifacts;
 - tool behavior that affects the build contract.
 
@@ -335,7 +349,7 @@ The bundle determines:
 
 A generated lock file may capture exact resolved inputs for verification and reproducible rebuilds. It should complement, not unnecessarily complicate, human-written package recipes.
 
-The structural rules for `bundle.yaml`, package `INFO.yaml` and `ARG.yaml`, and `bundle-config.yaml` (including the ignored secrets file with the same shape) live in embedded draft 2020-12 JSON Schemas, used both for runtime validation by `klepkg check`/`generate`/`configure` and for editor tooling via `klepkg schema [bundle|info|arg|bundle-config]`. Schema-expressible constraints (unknown fields, required properties, name patterns, enums, local/git repository conditions, output-type shape, ARG definition shape, value names and scalar types) have one source of truth; semantic checks that JSON Schema cannot express (duplicates, cross-file references, path safety, reserved ARG names, regex compilation, value validation) remain in the loader/resolver.
+The structural rules for `bundle.yaml`, package `INFO.yaml` and `ARG.yaml`, and `bundle-config.yaml` live in embedded draft 2020-12 JSON Schemas, used both for runtime validation by `klepkg check`/`generate`/`configure` and for editor tooling via `klepkg schema [bundle|info|arg|bundle-config]`. Secret values are stored as raw files in the ignored `.bundle/secrets/` store rather than in the YAML configuration schema. Schema-expressible constraints (unknown fields, required properties, name patterns, enums, local/git repository conditions, output-type shape, ARG definition shape, value names and scalar types) have one source of truth; semantic checks that JSON Schema cannot express (duplicates, cross-file references, path safety, reserved ARG names, regex compilation, value validation) remain in the loader/resolver.
 
 ## 12. Configure: environment variables
 
@@ -374,14 +388,16 @@ References use `${NAME}` within the current scope (package defaults resolve same
 ### Storage and secrets
 
 - Non-secret answers are written to committed `bundle-config.yaml` at the bundle root.
-- Child bundle non-secret configuration relevant to imported packages/environments is inherited as namespaced defaults (`<bundle-alias>.<VALUE>` for bundle-local values and the parent-local package name for package values); the parent root `bundle-config.yaml` overrides it. Child secret files are never read; only the top-level secrets file exists.
-- Secret answers are written separately with restrictive permissions to ignored `.bundle/config.secrets` (mode 0600), or supplied at runtime by an external mechanism.
+- Child bundle non-secret configuration relevant to imported packages/environments is inherited as namespaced defaults (`<bundle-alias>.<VALUE>` for bundle-local values and the parent-local package name for package values); the parent root `bundle-config.yaml` overrides it. Child secret stores are never read; only the top-level secret store exists.
+- Secret answers are written to ignored `.bundle/secrets/<local-package>/<ARG>` files with restrictive permissions (`0600` files, `0700` directories), or supplied at runtime by an external mechanism populating the same files. Each file contains the exact secret bytes.
 - Secrets must never appear in ARG values, generated Makefiles, build manifests, logs, or committed files. Initialization does not consume configured secret values (§16, item 2).
 - `klepkg check` checks that every required variable has a valid resolved value before a build plan is generated.
 
 ### Consumption
 
-Resolved non-secret package values are passed to builds as ordinary `--build-arg` values. Secret-typed package ARGs are rejected by `check`/`generate` until a secret-mount mechanism exists, so secrets never become ordinary build ARGs. Target `${...}` fields resolve bundle-local and qualified package values; referencing a secret-tainted value is an error.
+Resolved non-secret package values are passed to builds as ordinary `--build-arg` values. Secret-typed package ARGs are staged into the named `klepkg_secrets` build context and mounted read-only for `RUN` instructions; they never become ordinary build ARGs. Target `${...}` fields resolve bundle-local and qualified package values; referencing a secret-tainted value is an error.
+
+Image-output packages that declare secrets emit an unconditional warning during `check`/`generate` and from the build helper because the final image rootfs may still contain secret material in a multi-stage recipe. The warning does not fail validation and image history is not omitted.
 
 ## 13. Deferred features
 
@@ -397,7 +413,6 @@ The following are deliberately deferred until the basic model works:
 - machine-readable build plan output from `generate`;
 - arm64 support for the `pinp` package;
 - signatures and trust policy;
-- advanced secret handling;
 - generalized artifact relocation or binary patching.
 
 ## 14. Tool end-to-end test fixture
@@ -439,7 +454,7 @@ The next design pass should focus on:
 7. Tool CLI boundaries, such as initialization, validation, inspection, and generation (§16, item 1).
 8. ~~Implementation language and runtime dependencies.~~ Settled: Go, with static (`CGO_ENABLED=0`) releases for `linux/amd64` and `linux/arm64`.
 9. Test strategy, including the end-to-end fixture above.
-10. How configured environment values are passed to packages (deferred; §16, item 5; secrets must not become ordinary build ARGs).
+10. ~~How configured environment values are passed to packages.~~ Settled (§16, item 5): non-secret package values are build ARGs; secret values use per-file `.bundle/secrets/` storage and read-only `klepkg_secrets` bind mounts, never ARGs.
 
 ## 16. Decisions on open questions
 
@@ -451,7 +466,7 @@ This section is the canonical record for decisions collected from the three repo
 2. **Configuration ordering.** `./klepkgw klepkg:init` does not create, update, or consume configuration. `./klepkgw klepkg:configure` is an explicit step before `klepkg:check` or `klepkg:generate` when configuration values are required.
 3. **Host bootstrap dependencies.** The host provides a POSIX shell, coreutils, `sha256sum`, and `curl` or `wget` for tool acquisition; no bootstrap image or root Makefile is used, and no host Git, YAML runtime, or preinstalled `klepkg` is required. Running `bundle:build` additionally requires GNU Make, Podman, and coreutils (including `sha256sum`). Host archive tools such as `tar` and `zstd` are not required; packages create archives inside their Containerfile. `bundle:clean` requires only a POSIX shell and coreutils.
 4. **Tool acquisition.** The canonical wrapper source lives at `klepkg/wrapper/klepkgw` with tests in `klepkg`; each bundle carries a self-contained checked-in copy and no `klepkg` command installs or updates it. The bundle wrapper lazily downloads the static binary to `.tool/klepkg` (gitignored) and verifies downloads against the pinned per-architecture SHA-256 in `klepkgw.conf` before execution; an existing executable with the matching hash is cached without network access. When `KLEPKG_FILE` is supplied through the environment, the wrapper treats it as a trusted local development source and copies/atomically replaces `.tool/klepkg` on every invocation without SHA-256 verification, architecture checks, or downloader prerequisites; a `KLEPKG_FILE` set only in `klepkgw.conf` is ignored. `klepkgw.conf` is a public shell-compatible file with environment-overridable defaults for `KLEPKG_VERSION`, `KLEPKG_BASE_URL`, `KLEPKG_SHA256_AMD64`, and `KLEPKG_SHA256_ARM64`; `tool_version` is not part of `bundle.yaml`. Release assets are raw per-architecture binaries (plus optional `SHA256SUMS`); there are no runtime archives, bootstrap image, runner protocol, or stage0 script. Signatures and trust policy remain deferred (§13).
-5. **Configured values to packages.** Resolved non-secret package-scoped values are passed as ordinary build ARGs from `ARG.yaml` definitions and `bundle-config.yaml`; secret-valued build ARGs remain unsupported until a secret-mount mechanism exists, and secrets never become ordinary build ARGs.
+5. **Configured values to packages.** Resolved non-secret package-scoped values are passed as ordinary build ARGs from `ARG.yaml` definitions and `bundle-config.yaml`. Secret-typed package-scoped values are stored as per-secret files under `.bundle/secrets/<local-package>/<ARG>` and staged by the helper into a named `klepkg_secrets` build context; recipes consume them with a read-only bind mount, never as build ARGs. Image outputs that declare secrets emit an unconditional warning because the tool cannot verify that the published image rootfs is free of secret material.
 
 ### Resolution and output
 

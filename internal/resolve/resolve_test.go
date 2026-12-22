@@ -482,7 +482,7 @@ args:
 	}
 }
 
-func TestSecretBuildArgIsRejected(t *testing.T) {
+func TestSecretBecomesBuildSecretRef(t *testing.T) {
 	root := defaultBundle(t)
 	writeFile(t, root, "packages/app/ARG.yaml", `schema: 1
 args:
@@ -490,11 +490,76 @@ args:
     type: secret
     required: true
 `)
-	writeFile(t, root, ".bundle/config.secrets", `schema: 1
-values:
-  app/TOKEN: topsecret
+	writeFile(t, root, ".bundle/secrets/app/TOKEN", "topsecret")
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := plan.Nodes[model.NodeID("local", "app", "linux/amd64", "debian-amd64")]
+	if node == nil {
+		t.Fatal("missing app node")
+	}
+	if _, ok := node.Args["TOKEN"]; ok {
+		t.Fatalf("secret leaked into build args: %#v", node.Args)
+	}
+	ref, ok := node.Secrets["TOKEN"]
+	if !ok {
+		t.Fatalf("missing secret ref: %#v", node.Secrets)
+	}
+	if ref.Path != ".bundle/secrets/app/TOKEN" || !ref.Required || !ref.Present {
+		t.Fatalf("secret ref = %#v", ref)
+	}
+	for _, warning := range plan.Warnings {
+		if strings.Contains(warning, "uses build secrets") {
+			t.Fatalf("unexpected warning for rootfs package: %s", warning)
+		}
+	}
+}
+
+func TestMissingRequiredSecretFails(t *testing.T) {
+	root := defaultBundle(t)
+	writeFile(t, root, "packages/app/ARG.yaml", `schema: 1
+args:
+  TOKEN:
+    type: secret
+    required: true
 `)
-	assertPlanError(t, root, `variable "app/TOKEN"`, "secret ARG values cannot be passed")
+	assertPlanError(t, root, `variable "app/TOKEN"`, "required")
+}
+
+func TestImageOutputWithSecretWarns(t *testing.T) {
+	root := defaultBundle(t)
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: 1.0.0
+output_type: image
+outputs:
+  image:
+    mode: image
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	writeFile(t, root, "packages/app/ARG.yaml", `schema: 1
+args:
+  TOKEN:
+    type: secret
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Warnings) != 1 {
+		t.Fatalf("warnings = %#v", plan.Warnings)
+	}
+	warning := plan.Warnings[0]
+	for _, want := range []string{"INFO.yaml", `image package "app"`, "uses build secrets", "OCI archive"} {
+		if !strings.Contains(warning, want) {
+			t.Fatalf("warning %q missing %q", warning, want)
+		}
+	}
 }
 
 func TestPackageArgumentOverride(t *testing.T) {

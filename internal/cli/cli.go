@@ -159,6 +159,7 @@ func (r Runner) runCheck(args []string) int {
 	if err != nil {
 		return r.fail(err)
 	}
+	r.printWarnings(plan.Warnings)
 	fmt.Fprintf(r.Stdout, "ok: %d build node(s), default target %s\n", len(plan.Nodes), plan.DefaultTarget)
 	return ExitOK
 }
@@ -175,6 +176,7 @@ func (r Runner) runGenerate(args []string) int {
 	if err != nil {
 		return r.fail(err)
 	}
+	r.printWarnings(plan.Warnings)
 	path := *output
 	if path == "" {
 		path = filepath.Join(*root, "generated", "Makefile")
@@ -184,6 +186,12 @@ func (r Runner) runGenerate(args []string) int {
 	}
 	fmt.Fprintf(r.Stdout, "generated %s\n", path)
 	return ExitOK
+}
+
+func (r Runner) printWarnings(warnings []string) {
+	for _, warning := range warnings {
+		fmt.Fprintf(r.Stderr, "warning: %s\n", warning)
+	}
 }
 
 func (r Runner) fail(err error) int {

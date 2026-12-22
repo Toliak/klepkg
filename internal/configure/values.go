@@ -19,8 +19,12 @@ func configPath(root string) string {
 	return filepath.Join(root, loader.BundleConfigFileName)
 }
 
-func secretsPath(root string) string {
-	return filepath.Join(bundleDir(root), loader.ConfigSecretsFileName)
+func secretsDir(root string) string {
+	return loader.SecretsDir(root)
+}
+
+func secretPath(root, id string) string {
+	return filepath.Join(secretsDir(root), filepath.FromSlash(id))
 }
 
 func loadAnswers(path string, defs *definitions) (map[string]string, error) {

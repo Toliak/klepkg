@@ -28,7 +28,7 @@ Tool acquisition and validation require:
 Running `bundle:build` additionally requires:
 
 - GNU Make;
-- local Podman with `--build-context` and `--output`;
+- local Podman with `--build-context`, read-only bind mounts, and `--output`;
 - coreutils (including `sha256sum`).
 
 No host archive tools are required; packages that need archives create them
@@ -44,8 +44,9 @@ supports SHA-1 and SHA-256 repositories.
    `repositories.lock`.
 2. `./klepkgw klepkg:configure` runs `klepkg configure` directly on the host. It
    reads package `ARG.yaml` definitions, updates non-secret values in
-   `bundle-config.yaml`, and writes `.bundle/config.secrets` when secret values
-   are provided. Initialization does not create configuration automatically.
+   `bundle-config.yaml`, and writes per-secret files under `.bundle/secrets/`
+   when secret values are provided. Initialization does not create
+   configuration automatically.
 3. `./klepkgw klepkg:check` validates the composed bundle offline on the host
    with no Podman, writes, or validation-time network access. Nested bundles and
    repositories must already be initialized and locked.
@@ -119,7 +120,7 @@ materialized repository, so run `init` first and commit the resulting
 - Re-materialize repositories: remove `.packages/` and run
   `./klepkgw klepkg:init`.
 - Reset configuration answers: edit or remove `bundle-config.yaml` and
-  `.bundle/config.secrets`, then run `./klepkgw klepkg:configure`.
+  `.bundle/secrets/`, then run `./klepkgw klepkg:configure`.
 - Remove build outputs: `./klepkgw bundle:clean`.
 - After changing package definitions, rerun `./klepkgw klepkg:check`,
   `./klepkgw klepkg:generate`, and the relevant `./klepkgw bundle:build`.

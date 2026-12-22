@@ -1,0 +1,9 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS build
+RUN od -An -N8 -tx1 /dev/urandom | tr -d ' \n' > /heavy-id
+RUN --mount=type=bind,from=klepkg_secrets,source=TOKEN,target=/run/secrets/TOKEN,ro \
+    test -s /run/secrets/TOKEN && \
+    mkdir -p /out && \
+    { cat /heavy-id; printf '\n'; printf '%s\n' "$(wc -c < /run/secrets/TOKEN | tr -d ' ')"; } > /out/secret-app.txt
+FROM scratch AS artifact
+COPY --from=build /out /out

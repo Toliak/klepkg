@@ -232,14 +232,14 @@ func ResolveConfiguration(
 	configValues map[string]string,
 	secretValues map[string]string,
 	configPath string,
-	secretsPath string,
+	secretsDir string,
 ) (*ResolvedConfiguration, error) {
 	keys := sortedKeys(configValues)
 	entries := make([]ConfigEntry, 0, len(keys))
 	for _, key := range keys {
 		entries = append(entries, ConfigEntry{Key: key, Value: configValues[key], SourcePath: configPath})
 	}
-	return ResolveConfigurationEntries(definitions, entries, secretValues, configPath, secretsPath)
+	return ResolveConfigurationEntries(definitions, entries, secretValues, configPath, secretsDir)
 }
 
 // ResolveConfigurationEntries resolves configuration entries carrying their
@@ -249,7 +249,7 @@ func ResolveConfigurationEntries(
 	entries []ConfigEntry,
 	secretValues map[string]string,
 	configPath string,
-	secretsPath string,
+	secretsDir string,
 ) (*ResolvedConfiguration, error) {
 	rc := &ResolvedConfiguration{
 		Definitions: definitions,
@@ -293,18 +293,19 @@ func ResolveConfigurationEntries(
 	secretKeys := sortedKeys(secretValues)
 	for _, key := range secretKeys {
 		value := secretValues[key]
-		if !strings.Contains(key, "/") {
-			return nil, fmt.Errorf("%s: unknown secret variable %q", secretsPath, key)
+		if !ValidVariableRef(key) || !strings.Contains(key, "/") {
+			return nil, fmt.Errorf("%s: unknown secret variable %q", secretsDir, key)
 		}
+		secretPath := filepath.Join(secretsDir, filepath.FromSlash(key))
 		def, ok := rc.ByID[key]
 		if !ok {
-			return nil, fmt.Errorf("%s: unknown secret variable %q", secretsPath, key)
+			return nil, fmt.Errorf("%s: unknown secret variable %q", secretPath, key)
 		}
 		if def.Type != VarTypeSecret {
-			return nil, fmt.Errorf("%s: variable %q is not secret-typed", secretsPath, key)
+			return nil, fmt.Errorf("%s: variable %q is not secret-typed", secretPath, key)
 		}
 		copyDef := def
-		sources[key] = rawSource{value: value, scope: "literal", secret: true, def: &copyDef, sourcePath: secretsPath}
+		sources[key] = rawSource{value: value, scope: "literal", secret: true, def: &copyDef, sourcePath: secretPath}
 	}
 
 	for _, def := range definitions {

@@ -83,7 +83,24 @@ func (r *resolver) build() (*model.Plan, error) {
 		Nodes:         nodes,
 		Order:         order,
 		PrereqFiles:   append([]string(nil), r.bundle.Composition.SourceFiles...),
+		Warnings:      r.planWarnings(order, nodes),
 	}, nil
+}
+
+func (r *resolver) planWarnings(order []string, nodes map[string]*model.Node) []string {
+	var warnings []string
+	for _, id := range order {
+		node := nodes[id]
+		if node == nil || node.OutputType != model.OutputTypeImage || len(node.Secrets) == 0 {
+			continue
+		}
+		infoPath := filepath.Join(node.PackageDir, "INFO.yaml")
+		warnings = append(warnings, fmt.Sprintf(
+			"%s: image package %q target %q build environment %q uses build secrets; klepkg cannot verify that the published OCI archive does not contain secret material",
+			infoPath, node.LocalName, node.Target, node.BuildEnvironment,
+		))
+	}
+	return warnings
 }
 
 func (r *resolver) collectPackages() error {
@@ -157,14 +174,9 @@ func (r *resolver) loadConfiguration() error {
 	if err != nil {
 		return err
 	}
-	for _, def := range definitions {
-		if def.Type == loader.VarTypeSecret {
-			return fmt.Errorf("%s: variable %q: secret ARG values cannot be passed to package builds", def.SourcePath, def.ID)
-		}
-	}
 	configPath := filepath.Join(r.bundle.Root, loader.BundleConfigFileName)
-	secretsPath := filepath.Join(r.bundle.Root, loader.BundleStateDir, loader.ConfigSecretsFileName)
-	rc, err := loader.ResolveConfigurationEntries(definitions, r.bundle.Composition.ConfigEntries, r.bundle.SecretValues, configPath, secretsPath)
+	secretsDir := loader.SecretsDir(r.bundle.Root)
+	rc, err := loader.ResolveConfigurationEntries(definitions, r.bundle.Composition.ConfigEntries, r.bundle.SecretValues, configPath, secretsDir)
 	if err != nil {
 		return err
 	}
@@ -414,10 +426,21 @@ func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, 
 					return nil, fmt.Errorf("%s: package %q target %q build environment %q: %w", bundlePath, ref.String(), target, envName, err)
 				}
 				args := map[string]string{}
+				secrets := map[string]model.SecretRef{}
 				if af := r.args[ref]; af != nil {
 					idPrefix := r.localNames[ref] + "/"
 					for name := range af.Args {
-						args[name] = r.config.Values[idPrefix+name]
+						id := idPrefix + name
+						def := r.config.ByID[id]
+						if def.Type == loader.VarTypeSecret {
+							secrets[name] = model.SecretRef{
+								Path:     loader.SecretRelativePath(r.localNames[ref], name),
+								Required: def.Required,
+								Present:  r.config.Values[id] != "",
+							}
+							continue
+						}
+						args[name] = r.config.Values[id]
 					}
 				}
 				artifactPlatform, _ := model.ParsePlatform(target)
@@ -451,6 +474,7 @@ func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, 
 					OutputType:       info.OutputType,
 					Containerfile:    containerfile,
 					Args:             args,
+					Secrets:          secrets,
 					Outputs:          outputs,
 				}
 				if info.OutputType == model.OutputTypeImage && target != env.BuildPlatform {

@@ -31,6 +31,8 @@ repositories:
         environments: [derived-amd64]
       - name: composed-app
         environments: [composed-amd64]
+      - name: secret-app
+      - name: secret-image
   extra:
     type: local
     path: extra

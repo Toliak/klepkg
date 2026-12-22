@@ -17,6 +17,7 @@ art_count=0
 dep_count=0
 context_count=0
 arg_count=0
+secret_count=0
 
 cleanup() {
 	if [ -n "${tmp:-}" ]; then
@@ -131,7 +132,7 @@ while [ "$#" -gt 0 ]; do
 		work=$2
 		tmp="$work/.tmp"
 		rm -rf "$tmp"
-		mkdir -p "$tmp/artifacts" "$tmp/dependencies" "$tmp/contexts" "$tmp/args"
+		mkdir -p "$tmp/artifacts" "$tmp/dependencies" "$tmp/contexts" "$tmp/args" "$tmp/secrets"
 		shift 2
 		;;
 	--out)
@@ -216,6 +217,13 @@ while [ "$#" -gt 0 ]; do
 		printf '%s\n' "$2" > "$tmp/args/$arg_count"
 		shift 2
 		;;
+	--secret)
+		[ "$#" -ge 4 ] || die "--secret requires three values"
+		need_tmp
+		secret_count=$((secret_count + 1))
+		printf '%s\n' "$2" "$3" "$4" > "$tmp/secrets/$secret_count"
+		shift 4
+		;;
 	--artifact)
 		[ "$#" -ge 6 ] || die "--artifact requires five values"
 		need_tmp
@@ -269,6 +277,39 @@ if [ "$output_type" = image ] && [ -z "$image_tag" ]; then
 fi
 [ -f "$containerfile" ] || die "missing Containerfile: $containerfile"
 [ -d "$work" ] || die "missing work directory: $work"
+
+secret_context="$tmp/secret-context"
+if [ "$secret_count" -gt 0 ]; then
+	mkdir -p "$secret_context"
+	chmod 700 "$secret_context"
+	i=1
+	while [ "$i" -le "$secret_count" ]; do
+		{
+			IFS= read -r secret_name
+			IFS= read -r secret_src
+			IFS= read -r secret_required
+		} < "$tmp/secrets/$i"
+		case "$secret_name" in
+		''|.*|*[!A-Za-z0-9._-]*) die "invalid secret name: $secret_name" ;;
+		esac
+		case "$secret_required" in
+		true|false) ;;
+		*) die "invalid secret required flag for $secret_name" ;;
+		esac
+		dest="$secret_context/$secret_name"
+		if [ -f "$secret_src" ]; then
+			cp "$secret_src" "$dest" || die "unable to stage secret: $secret_name"
+			chmod 600 "$dest"
+		elif [ "$secret_required" = true ]; then
+			die "missing required secret: $secret_name"
+		else
+			: > "$dest"
+			chmod 600 "$dest"
+		fi
+		i=$((i + 1))
+	done
+fi
+
 
 export_dir="$tmp/export"
 pubtmp="${out}.tmp"
@@ -329,10 +370,17 @@ while [ "$i" -le "$context_count" ]; do
 	set -- "$@" --build-context "$context_alias=$context_dir"
 	i=$((i + 1))
 done
+if [ "$secret_count" -gt 0 ]; then
+	set -- "$@" --build-context "klepkg_secrets=$secret_context"
+fi
 if [ "$output_type" = image ]; then
 	set -- "$@" -t "$image_tag" -f "$containerfile" "$context"
 else
 	set -- "$@" --output "type=local,dest=$export_dir" -f "$containerfile" "$context"
+fi
+if [ "$output_type" = image ] && [ "$secret_count" -gt 0 ]; then
+	printf 'warning: image package %s target %s build environment %s uses build secrets; klepkg cannot verify that the published OCI archive does not contain secret material\n' \
+		"$manifest_package" "$manifest_target" "$manifest_build_environment" >&2
 fi
 "$@"
 if [ "$output_type" = image ]; then

@@ -93,6 +93,16 @@ def assert_times_equal_subset(
 @pytest.mark.e2e
 def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     root = bundle_root
+    secret_value = "s3cr3t"
+    image_secret_value = "image-token"
+    secret_app_path = root / ".bundle/secrets/secret-app/TOKEN"
+    secret_image_path = root / ".bundle/secrets/secret-image/TOKEN"
+    for path, value in (
+        (secret_app_path, secret_value),
+        (secret_image_path, image_secret_value),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value)
 
     answers = root / "answers.yaml"
     answers.write_text("app/CUSTOM_CHOICE: raw-custom\n")
@@ -112,11 +122,17 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert "raw-custom" in config_text, config_text
 
     checked = run(root, [str(klepkg_bin), "check"])
-    assert "14 build node(s)" in checked.stdout, checked.stdout
+    assert "16 build node(s)" in checked.stdout, checked.stdout
+    assert 'image package "secret-image"' in checked.stderr, checked.stderr
+    assert "OCI archive" in checked.stderr, checked.stderr
+    assert "secret-app" not in checked.stderr, checked.stderr
 
     generated = root / "generated" / "Makefile"
     helper = root / "generated" / "klepkg-build.sh"
-    run(root, [str(klepkg_bin), "generate"])
+    generated_result = run(root, [str(klepkg_bin), "generate"])
+    assert 'image package "secret-image"' in generated_result.stderr, (
+        generated_result.stderr
+    )
     first = generated.read_bytes()
     first_helper = helper.read_bytes()
     run(root, [str(klepkg_bin), "generate"])
@@ -131,12 +147,38 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert b"--arg 'LABEL=middle-label'" in first
     assert b"--arg 'FORMATTED=fixture-label-formatted'" in first
     assert b"--arg 'CUSTOM_CHOICE=raw-custom'" in first
+    assert b"--secret 'TOKEN' '.bundle/secrets/secret-app/TOKEN' 'false'" in first
+    assert b"--secret 'TOKEN' '.bundle/secrets/secret-image/TOKEN' 'false'" in first
+    assert b".bundle/secrets/secret-app/TOKEN" in first
+    assert b"--arg 'TOKEN=" not in first
+    assert b"klepkg_secrets" in first_helper
+    assert b"--no-cache" not in first + first_helper
+    assert b"--omit-history" not in first + first_helper
+    assert secret_value.encode() not in first + first_helper
+    assert image_secret_value.encode() not in first + first_helper
     assert b"podman cp" not in first + first_helper
     assert b"zstd" not in first_helper
     assert b"tar --sort" not in first_helper
     assert not (root / "build").exists(), "generate created build state"
 
-    make(root, "-j", "2")
+    initial_build = make(root, "-j", "2")
+    assert "warning: image package secret-image" in initial_build.stderr, (
+        initial_build.stderr
+    )
+    assert secret_value not in initial_build.stdout + initial_build.stderr
+    assert image_secret_value not in initial_build.stdout + initial_build.stderr
+
+    secret_app_output = (
+        root / "out/linux-amd64/alpine-amd64/secret-app/data/secret-app.txt"
+    )
+    initial_secret_lines = read_text(secret_app_output).splitlines()
+    assert len(initial_secret_lines) == 2
+    assert len(initial_secret_lines[0]) == 16
+    assert initial_secret_lines[1] == str(len(secret_value))
+    assert secret_value not in read_text(
+        root / "out/linux-amd64/alpine-amd64/secret-app/manifest.json"
+    )
+    assert (root / "out/linux-amd64/alpine-amd64/secret-image/image.oci.tar").is_file()
 
     assert (
         read_text(root / "out/linux-amd64/alpine-amd64/base/seed/seed.txt") == "seed\n"
@@ -205,6 +247,34 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     )
     assert disallowed.returncode != 0, disallowed.stderr
     assert "is not allowed for this package/target" in disallowed.stderr
+
+    secret_change_before = stamp_times(root)
+    new_secret = "longer-secret"
+    secret_app_path.write_text(new_secret)
+    secret_change_result = make(root, "-j", "2")
+    assert new_secret not in secret_change_result.stdout + secret_change_result.stderr
+    secret_change_after = stamp_times(root)
+    assert_changed(
+        secret_change_before,
+        secret_change_after,
+        "linux-amd64/alpine-amd64/secret-app",
+    )
+    assert_unchanged(
+        secret_change_before,
+        secret_change_after,
+        "linux-amd64/alpine-amd64/secret-image",
+        "linux-amd64/alpine-amd64/base",
+        "linux-amd64/alpine-amd64/middle",
+        "linux-amd64/alpine-amd64/app",
+        "linux-arm64/alpine-amd64/base",
+        "linux-arm64/alpine-amd64/middle",
+        "linux-arm64/alpine-amd64/app",
+    )
+    changed_secret_lines = read_text(secret_app_output).splitlines()
+    assert changed_secret_lines[0] == initial_secret_lines[0], (
+        "secret change rebuilt a cacheable secret-independent layer"
+    )
+    assert changed_secret_lines[1] == str(len(new_secret))
 
     middle_a = root / "packages/middle/target-a.Containerfile"
     changed_ns = stamps["linux-amd64/alpine-amd64/middle"] + 1_000_000

@@ -1,0 +1,5 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS rootfs
+RUN --mount=type=bind,from=klepkg_secrets,source=TOKEN,target=/run/secrets/TOKEN,ro \
+    test -s /run/secrets/TOKEN && \
+    printf 'secret-image\n' > /etc/klepkg-secret-image

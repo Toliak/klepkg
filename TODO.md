@@ -82,10 +82,10 @@ Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<A
 - [x] Validate types, required values, enums, regexes, and paths; errors identify the variable and file.
 - [x] Never echo or log secret values; mask them in any output.
 - [x] Write resolved non-secret overrides atomically to committed root `bundle-config.yaml`; preserve bundle-local/derived and `${...}` wiring entries (rewrites drop comments/formatting, documented in `docs/configuration.md`).
-- [x] Write secrets separately with restrictive permissions; never place them in generated Makefiles, manifests, ARG values, logs, or committed files.
+- [x] Write secrets separately as restrictive-permission per-secret files under `.bundle/secrets/<local-package>/<ARG>`; never place them in generated Makefiles, manifests, ARG values, logs, or committed files.
 - [x] Make re-runs idempotent; have `check` verify that every required variable has a valid resolved value.
 - [x] Keep `configure` local: no network, no Podman, no builds.
-- [x] Resolve package-scoped values and pass non-secret values as build ARGs; reject secret-typed build ARGs until a secret-mount mechanism exists (`docs/design.md` §16, item 5).
+- [x] Resolve package-scoped values and pass non-secret values as build ARGs; stage secret-typed values into the `klepkg_secrets` named build context for read-only bind mounts, with cache-aware bind-mount checksums and unconditional warnings for image outputs (`docs/design.md` §16, item 5).
 
 ## Makefile generation
 
