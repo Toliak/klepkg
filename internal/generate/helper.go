@@ -1,9 +1,13 @@
 package generate
 
+import "strings"
+
 const HelperFileName = "klepkg-build.sh"
 
-func RenderHelper() []byte {
-	return []byte(helperScript)
+func RenderHelper(buildDir, outDir string) []byte {
+	header := "#!/bin/sh\nset -eu\n\nconfigured_build_dir=" + shellQuote(buildDir) +
+		"\nconfigured_out_dir=" + shellQuote(outDir) + "\n"
+	return []byte(header + strings.TrimPrefix(helperScript, "#!/bin/sh\nset -eu\n"))
 }
 
 const helperScript = `#!/bin/sh
@@ -104,6 +108,13 @@ command_name=$1
 shift
 if [ "$command_name" = "select-environment" ]; then
 	select_environment "$@"
+	exit 0
+fi
+if [ "$command_name" = "clean" ]; then
+	[ "$#" -eq 0 ] || die "clean does not accept arguments"
+	[ -n "$configured_build_dir" ] || die "internal error: missing configured build directory"
+	[ -n "$configured_out_dir" ] || die "internal error: missing configured output directory"
+	rm -rf "$configured_build_dir" "$configured_out_dir"
 	exit 0
 fi
 [ "$command_name" = "build" ] || die "unsupported helper command: $command_name"

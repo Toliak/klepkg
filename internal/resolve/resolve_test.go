@@ -20,6 +20,21 @@ func writeFile(t *testing.T, root, rel, content string) {
 	}
 }
 
+const minimalBundleForResolve = `schema: 1
+default_target: linux/amd64
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
+    base_image: docker.io/library/debian:latest
+repositories:
+  local:
+    packages:
+      - name: app
+    type: local
+    path: packages
+`
+
 func defaultBundle(t *testing.T, extra ...string) string {
 	t.Helper()
 	root := t.TempDir()
@@ -490,7 +505,7 @@ args:
     type: secret
     required: true
 `)
-	writeFile(t, root, ".bundle/secrets/app/TOKEN", "topsecret")
+	writeFile(t, root, ".klepkg/secrets/app/TOKEN", "topsecret")
 	plan, err := LoadPlan(root)
 	if err != nil {
 		t.Fatal(err)
@@ -506,7 +521,7 @@ args:
 	if !ok {
 		t.Fatalf("missing secret ref: %#v", node.Secrets)
 	}
-	if ref.Path != ".bundle/secrets/app/TOKEN" || !ref.Required || !ref.Present {
+	if ref.Path != ".klepkg/secrets/app/TOKEN" || !ref.Required || !ref.Present {
 		t.Fatalf("secret ref = %#v", ref)
 	}
 	for _, warning := range plan.Warnings {
@@ -1450,5 +1465,20 @@ containerfiles:
 	}
 	if len(arm64.Dependencies) != 1 || arm64.Dependencies[0].Filename != "lib-arm64.txt" {
 		t.Fatalf("arm64 dependency = %#v", arm64.Dependencies)
+	}
+}
+
+func TestPlanUsesConfiguredBuildAndOutPaths(t *testing.T) {
+	root := defaultBundle(t)
+	body := strings.Replace(minimalBundleForResolve,
+		"default_target: linux/amd64\n",
+		"default_target: linux/amd64\npaths:\n  build: work/build\n  out: artifacts\n", 1)
+	patchBundle(t, root, body)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatalf("LoadPlan: %v", err)
+	}
+	if plan.BuildDir != "work/build" || plan.OutDir != "artifacts" {
+		t.Fatalf("plan paths = %q/%q", plan.BuildDir, plan.OutDir)
 	}
 }

@@ -6,7 +6,8 @@ case $0 in
   *) script_dir=. ;;
 esac
 bundle_dir=$(CDPATH='' cd "$script_dir" && pwd)
-tool_dir="$bundle_dir/.tool"
+state_dir="$bundle_dir/.klepkg"
+tool_dir="$state_dir/tool"
 tool="$tool_dir/klepkg"
 env_file=
 if [ "${KLEPKG_FILE+x}" = x ]; then
@@ -25,8 +26,8 @@ usage() {
     'Commands:' \
     '  klepkg:<command>              Run klepkg; the tool is acquired lazily' \
     '  bundle:build [PACKAGE=<name>] [TARGET=<name>] [BUILD_ENVIRONMENT=<name>]' \
-    '                                Build selected package(s) through generated/Makefile' \
-    '  bundle:clean                  Remove build, out, and generated outputs' \
+    '                                Build selected package(s) through .klepkg/generated/Makefile' \
+    '  bundle:clean                  Remove configured build/out and generated outputs' \
     '  help                          Show this help'
 }
 
@@ -117,13 +118,19 @@ case $command in
     exec "$tool" "$tool_command" "$@"
     ;;
   bundle:build)
-    [ -f "$bundle_dir/generated/Makefile" ] || die "generated/Makefile is missing; run './klepkgw klepkg:generate' first"
+    [ -f "$state_dir/generated/Makefile" ] || die ".klepkg/generated/Makefile is missing; run './klepkgw klepkg:generate' first"
     command -v make >/dev/null 2>&1 || die "make is required for bundle:build"
     cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
-    exec make -f generated/Makefile build "$@"
+    exec make -f .klepkg/generated/Makefile build "$@"
     ;;
   bundle:clean)
-    rm -rf "$bundle_dir/build" "$bundle_dir/out" "$bundle_dir/generated"
+    cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
+    if [ -f "$state_dir/generated/klepkg-build.sh" ]; then
+      sh "$state_dir/generated/klepkg-build.sh" clean
+    else
+      printf '%s\n' "klepkgw: configured build/out directories cannot be discovered without .klepkg/generated/klepkg-build.sh; removing generated files only" >&2
+    fi
+    rm -rf "$state_dir/generated"
     ;;
   *)
     printf 'klepkgw: unknown command %s\n' "$command" >&2

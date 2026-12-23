@@ -22,7 +22,7 @@ var (
 	credentialURL = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
 )
 
-// Materialize makes a git repository available under <root>/.packages/<name>
+// Materialize makes a git repository available under <root>/.klepkg/repos/<name>
 // and checks out the requested or locked revision. When useLock is set the
 // locked commit is authoritative and a moved ref is not followed.
 func Materialize(ctx context.Context, root, name string, repo model.Repository, locked model.LockedRepository, useLock bool) (model.LockedRepository, error) {

@@ -1,5 +1,8 @@
 schema: 1
 default_target: linux/amd64
+paths:
+  build: work/build
+  out: artifacts
 build_environments:
   alpine-amd64:
     build_platform: linux/amd64

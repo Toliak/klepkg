@@ -8,6 +8,10 @@ import pytest
 
 TIMEOUT_SECONDS = 1800
 MAKE = "make"
+GENERATED = ".klepkg/generated"
+BUILD = "work/build"
+OUT = "artifacts"
+SECRETS = ".klepkg/secrets"
 
 
 def _format_command(argv: Sequence[str], cwd: Path) -> str:
@@ -48,7 +52,7 @@ def run(
 def make(
     root: Path, *args: str, check: bool = True
 ) -> subprocess.CompletedProcess[str]:
-    return run(root, [MAKE, "-f", "generated/Makefile", *args], check=check)
+    return run(root, [MAKE, "-f", f"{GENERATED}/Makefile", *args], check=check)
 
 
 def read_text(path: Path) -> str:
@@ -57,7 +61,7 @@ def read_text(path: Path) -> str:
 
 
 def stamp_times(root: Path) -> dict[str, int]:
-    build = root / "build"
+    build = root / BUILD
     stamps: dict[str, int] = {}
     if not build.exists():
         return stamps
@@ -95,8 +99,8 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     root = bundle_root
     secret_value = "s3cr3t"
     image_secret_value = "image-token"
-    secret_app_path = root / ".bundle/secrets/secret-app/TOKEN"
-    secret_image_path = root / ".bundle/secrets/secret-image/TOKEN"
+    secret_app_path = root / SECRETS / "secret-app/TOKEN"
+    secret_image_path = root / SECRETS / "secret-image/TOKEN"
     for path, value in (
         (secret_app_path, secret_value),
         (secret_image_path, image_secret_value),
@@ -127,8 +131,8 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert "OCI archive" in checked.stderr, checked.stderr
     assert "secret-app" not in checked.stderr, checked.stderr
 
-    generated = root / "generated" / "Makefile"
-    helper = root / "generated" / "klepkg-build.sh"
+    generated = root / GENERATED / "Makefile"
+    helper = root / GENERATED / "klepkg-build.sh"
     generated_result = run(root, [str(klepkg_bin), "generate"])
     assert 'image package "secret-image"' in generated_result.stderr, (
         generated_result.stderr
@@ -147,10 +151,14 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert b"--arg 'LABEL=middle-label'" in first
     assert b"--arg 'FORMATTED=fixture-label-formatted'" in first
     assert b"--arg 'CUSTOM_CHOICE=raw-custom'" in first
-    assert b"--secret 'TOKEN' '.bundle/secrets/secret-app/TOKEN' 'false'" in first
-    assert b"--secret 'TOKEN' '.bundle/secrets/secret-image/TOKEN' 'false'" in first
-    assert b".bundle/secrets/secret-app/TOKEN" in first
+    assert b"--secret 'TOKEN' '.klepkg/secrets/secret-app/TOKEN' 'false'" in first
+    assert b"--secret 'TOKEN' '.klepkg/secrets/secret-image/TOKEN' 'false'" in first
+    assert b".klepkg/secrets/secret-app/TOKEN" in first
     assert b"--arg 'TOKEN=" not in first
+    assert b"--work 'work/build/linux-amd64/alpine-amd64/base'" in first
+    assert b"--out 'artifacts/linux-amd64/alpine-amd64/base'" in first
+    assert b"configured_build_dir='work/build'" in first_helper
+    assert b"configured_out_dir='artifacts'" in first_helper
     assert b"klepkg_secrets" in first_helper
     assert b"--no-cache" not in first + first_helper
     assert b"--omit-history" not in first + first_helper
@@ -159,7 +167,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert b"podman cp" not in first + first_helper
     assert b"zstd" not in first_helper
     assert b"tar --sort" not in first_helper
-    assert not (root / "build").exists(), "generate created build state"
+    assert not (root / BUILD).exists(), "generate created build state"
 
     initial_build = make(root, "-j", "2")
     assert "warning: image package secret-image" in initial_build.stderr, (
@@ -169,49 +177,57 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert image_secret_value not in initial_build.stdout + initial_build.stderr
 
     secret_app_output = (
-        root / "out/linux-amd64/alpine-amd64/secret-app/data/secret-app.txt"
+        root / OUT / "linux-amd64/alpine-amd64/secret-app/data/secret-app.txt"
     )
     initial_secret_lines = read_text(secret_app_output).splitlines()
     assert len(initial_secret_lines) == 2
     assert len(initial_secret_lines[0]) == 16
     assert initial_secret_lines[1] == str(len(secret_value))
     assert secret_value not in read_text(
-        root / "out/linux-amd64/alpine-amd64/secret-app/manifest.json"
+        root / OUT / "linux-amd64/alpine-amd64/secret-app/manifest.json"
     )
-    assert (root / "out/linux-amd64/alpine-amd64/secret-image/image.oci.tar").is_file()
+    assert (
+        root / OUT / "linux-amd64/alpine-amd64/secret-image/image.oci.tar"
+    ).is_file()
 
     assert (
-        read_text(root / "out/linux-amd64/alpine-amd64/base/seed/seed.txt") == "seed\n"
+        read_text(root / OUT / "linux-amd64/alpine-amd64/base/seed/seed.txt")
+        == "seed\n"
     )
     assert (
-        read_text(root / "out/linux-amd64/alpine-amd64/middle/note/note.txt")
+        read_text(root / OUT / "linux-amd64/alpine-amd64/middle/note/note.txt")
         == "note\n"
     )
-    extra_note = root / "out/linux-amd64/alpine-amd64/extra-middle/note/extra-note.txt"
+    extra_note = (
+        root / OUT / "linux-amd64/alpine-amd64/extra-middle/note/extra-note.txt"
+    )
     assert read_text(extra_note) == "extra-note\n"
-    aliased = root / "out/linux-arm64/alpine-amd64/aliased-app/result/result.txt"
+    aliased = root / OUT / "linux-arm64/alpine-amd64/aliased-app/result/result.txt"
     assert read_text(aliased) == "extra-note\n"
-    assert (root / "out/linux-amd64/alpine-amd64/image-base/image.oci.tar").is_file()
+    assert (root / OUT / "linux-amd64/alpine-amd64/image-base/image.oci.tar").is_file()
     assert (
-        read_text(root / "out/linux-amd64/derived-amd64/derived-app/data/derived.txt")
+        read_text(root / OUT / "linux-amd64/derived-amd64/derived-app/data/derived.txt")
         == "derived\n"
     )
-    assert (root / "out/linux-amd64/composed-env/composed-seed/image.oci.tar").is_file()
-    composed = root / "out/linux-amd64/composed-amd64/composed-app/data/composed.txt"
+    assert (
+        root / OUT / "linux-amd64/composed-env/composed-seed/image.oci.tar"
+    ).is_file()
+    composed = root / OUT / "linux-amd64/composed-amd64/composed-app/data/composed.txt"
     assert read_text(composed) == "composed-parent\n"
 
     assert (
-        read_text(root / "out/linux-amd64/alpine-amd64/base/data/data.txt") == "base\n"
+        read_text(root / OUT / "linux-amd64/alpine-amd64/base/data/data.txt")
+        == "base\n"
     )
     assert (
-        read_text(root / "out/linux-amd64/alpine-amd64/middle/data/data.txt")
+        read_text(root / OUT / "linux-amd64/alpine-amd64/middle/data/data.txt")
         == "middle\n"
     )
     for label, slug, arch in (
         ("linux/amd64", "linux-amd64", "amd64"),
         ("linux/arm64", "linux-arm64", "arm64"),
     ):
-        app_file = root / f"out/{slug}/alpine-amd64/app/data/app-{arch}.txt"
+        app_file = root / OUT / f"{slug}/alpine-amd64/app/data/app-{arch}.txt"
         assert read_text(app_file) == f"app middle note {label}\n", f"{label} app"
 
     stamps = stamp_times(root)
@@ -320,12 +336,12 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     app_a = root / "packages/app/target-a.Containerfile"
     original = app_a.read_text()
     app_a.write_text(original + "\nRUN false\n")
-    failed = make(root, "build/linux-amd64/alpine-amd64/app/.stamp", check=False)
+    failed = make(root, f"{BUILD}/linux-amd64/alpine-amd64/app/.stamp", check=False)
     assert failed.returncode != 0, (
         "failing build unexpectedly succeeded\n"
         f"stdout:\n{failed.stdout}\nstderr:\n{failed.stderr}"
     )
-    assert not (root / "build/linux-amd64/alpine-amd64/app/.stamp").exists(), (
+    assert not (root / f"{BUILD}/linux-amd64/alpine-amd64/app/.stamp").exists(), (
         "failed build left a successful stamp behind"
     )
     after_failure = stamp_times(root)
@@ -351,15 +367,21 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         "RUN rm -rf /out/amd64\nFROM scratch AS artifact",
     )
     app_a.write_text(broken)
-    missing = make(root, "build/linux-amd64/alpine-amd64/app/.stamp", check=False)
+    missing = make(root, f"{BUILD}/linux-amd64/alpine-amd64/app/.stamp", check=False)
     assert missing.returncode != 0, "missing declared output unexpectedly succeeded"
     assert "missing declared output: data" in missing.stderr, missing.stderr
-    assert not (root / "build/linux-amd64/alpine-amd64/app/.stamp").exists(), (
+    assert not (root / f"{BUILD}/linux-amd64/alpine-amd64/app/.stamp").exists(), (
         "missing output left a successful stamp behind"
     )
-    assert (root / "out/linux-amd64/alpine-amd64/app/data/app-amd64.txt").is_file(), (
+    assert (root / OUT / "linux-amd64/alpine-amd64/app/data/app-amd64.txt").is_file(), (
         "failed missing-output build removed the previous artifact"
     )
     app_a.write_text(original)
 
-    make(root, "build/linux-amd64/alpine-amd64/app/.stamp")
+    make(root, f"{BUILD}/linux-amd64/alpine-amd64/app/.stamp")
+
+    clean = run(root, ["sh", f"{GENERATED}/klepkg-build.sh", "clean"])
+    assert clean.returncode == 0, clean.stderr
+    assert not (root / BUILD).exists()
+    assert not (root / OUT).exists()
+    assert (root / GENERATED / "Makefile").is_file()

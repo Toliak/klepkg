@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/toliak/klepkg/internal/layout"
 	"github.com/toliak/klepkg/internal/model"
 	"github.com/toliak/klepkg/internal/repository"
 	"github.com/toliak/klepkg/internal/schema"
@@ -18,9 +18,9 @@ const (
 	BundleFileName       = "bundle.yaml"
 	BundleConfigFileName = "bundle-config.yaml"
 	LockFileName         = "repositories.lock"
-	BundleStateDir       = ".bundle"
-	SecretsDirName       = "secrets"
-	ExternalReposDir     = ".packages"
+	BundleStateDir       = layout.StateDir
+	SecretsDirName       = layout.SecretsDirName
+	ExternalReposDir     = layout.StateDir + "/" + layout.ReposDirName
 )
 
 // Bundle is the fully decoded bundle-level configuration used by the resolver.
@@ -43,7 +43,7 @@ type Bundle struct {
 }
 
 // LoadDeclarative strictly decodes and validates the human-authored
-// bundle.yaml. It does not read repositories.lock or .bundle state, so it is
+// bundle.yaml. It does not read repositories.lock or .klepkg state, so it is
 // usable before the lock exists (init).
 func LoadDeclarative(root string) (*Bundle, error) {
 	root = filepath.Clean(root)
@@ -51,6 +51,9 @@ func LoadDeclarative(root string) (*Bundle, error) {
 
 	bundlePath := filepath.Join(root, BundleFileName)
 	if err := schema.DecodeBundleFile(bundlePath, &b.Config); err != nil {
+		return nil, err
+	}
+	if err := validateBundlePaths(root, &b.Config, bundlePath); err != nil {
 		return nil, err
 	}
 
@@ -250,17 +253,17 @@ func LoadValuesFile(path string) (map[string]string, error) {
 
 // SecretRelativePath returns the bundle-root-relative path for one secret.
 func SecretRelativePath(localPackage, arg string) string {
-	return path.Join(BundleStateDir, SecretsDirName, localPackage, arg)
+	return layout.SecretRelativePath(localPackage, arg)
 }
 
 // SecretFilePath returns the on-disk path for one secret.
 func SecretFilePath(root, localPackage, arg string) string {
-	return filepath.Join(root, BundleStateDir, SecretsDirName, localPackage, arg)
+	return filepath.Join(layout.SecretsDir(root), localPackage, arg)
 }
 
 // SecretsDir returns the root of the top-level secret store.
 func SecretsDir(root string) string {
-	return filepath.Join(root, BundleStateDir, SecretsDirName)
+	return layout.SecretsDir(root)
 }
 
 // LoadSecretValues reads the per-secret files under the bundle root. Files are

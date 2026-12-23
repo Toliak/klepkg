@@ -23,20 +23,23 @@ writes the exact embedded schema to stdout, for example:
 - `bundle.yaml` — single declarative configuration: package references,
   reusable `build_environments` (`build_platform`, `family`, and either a pinned
   base image or a package-built image reference), `repositories`, optional
-  composed `bundles`, and default target
+  composed `bundles`, default target, and optional `paths` (`build`/`out`)
 - `bundle-config.yaml` — committed non-secret configuration values and wiring
   expressions keyed by bundle-local value name or `<local-package>/<ARG>`
 - `repositories.lock` — resolved external repository revisions
 - `klepkgw` — stable wrapper copy; canonical source at `wrapper/klepkgw`
 - `klepkgw.conf` — shell-compatible tool version, release URL, and
   per-architecture hashes
-- `.tool/klepkg` — ignored downloaded tool
-- `.bundle/secrets/<local-package>/<ARG>` — ignored per-secret files, mode `0600`
+- `.klepkg/` — ignored fixed state root:
+  - `.klepkg/tool/klepkg` — downloaded tool
+  - `.klepkg/secrets/<local-package>/<ARG>` — per-secret files, mode `0600`
+  - `.klepkg/repos/` — materialized external repositories
+  - `.klepkg/generated/Makefile` and `.klepkg/generated/klepkg-build.sh` —
+    generated build files
 - `packages/` — optional bundle-local packages
 - `bundles/` — optional bundle-local child bundles
-- `generated/Makefile` and `generated/klepkg-build.sh` — generated build files
-- `.packages/` — ignored materialized external repositories
-- `build/` and `out/` — build state and published artifacts
+- `<paths.build>/` and `<paths.out>/` — build state and published artifacts
+  (defaults `build` and `out`, configurable through `bundle.yaml` `paths`)
 
 ## Bundle declarations
 
@@ -45,10 +48,15 @@ exhaustive set of packages in the build plan. Build dependencies are not
 selected automatically: every transitive dependency must also be listed.
 Packages present in a repository but omitted from the bundle are ignored.
 `repositories.lock` pins external repository revisions. Secret-typed package
-arguments live in `.bundle/secrets/<local-package>/<ARG>` and are consumed by
+arguments live in `.klepkg/secrets/<local-package>/<ARG>` and are consumed by
 recipe `RUN --mount=type=bind,from=klepkg_secrets,source=<ARG>,...` instructions;
 image-output packages that declare secrets emit an unconditional warning because
 the tool cannot verify the final image rootfs is clean.
+
+The optional top-level `paths` mapping selects bundle-relative `build` and
+`out` roots; omitted fields default to `build` and `out`. Both paths must be
+safe, distinct, non-overlapping, free of symlink escapes, and must not overlap
+`.klepkg` or configured bundle inputs. Child bundle `paths` are ignored.
 
 A package selection may set `path` to a repository-relative directory such as
 `github/ls-go`; when omitted it defaults to `name`. `name` remains the package
@@ -102,13 +110,13 @@ Imported package dependencies must also be imported; imported environment base
 references must map to imported packages/environments; package environment
 allowlists are intersected with imported environments. Name collisions,
 duplicate underlying imports, and composition cycles are errors. Child
-`default_target`, wrapper files, generated files, build/out directories, child
-`repositories.lock`, and child secrets are ignored.
+`default_target`, `paths`/build/out directories, wrapper files, generated
+files, child `repositories.lock`, and child secrets are ignored.
 
 Child non-secret configuration values relevant to imported packages/environments
 are inherited as namespaced defaults and overridden by the parent's
 `bundle-config.yaml`. `init` recursively materializes child bundles and their
-repositories under the top-level `.packages/` workspace and writes a recursive
+repositories under the top-level `.klepkg/repos/` workspace and writes a recursive
 `repositories.lock`; `check` and `generate` load the composition offline from
 those initialized resources. Contributing child bundle and configuration files
 are included in generated build prerequisites.
@@ -134,7 +142,7 @@ host; recipes that need archives create them inside the Containerfile.
 
 Image packages declare or imply exactly one `mode: image` output and require the
 target artifact platform to equal the selected build platform; the build saves
-an OCI archive under `out/` for use as a package-built base image.
+an OCI archive under `<paths.out>/` for use as a package-built base image.
 
 Recipes receive both `KLEPKG_BUILD_PLATFORM`/`KLEPKG_BUILD_OS`/`KLEPKG_BUILD_ARCH`
 (and variant) and
@@ -146,14 +154,14 @@ require explicit `BUILD_ENVIRONMENT=<name>`, which must be allowed for every
 requested package. Different packages may therefore build in different
 environments in one invocation.
 
-Build paths are `build/<target-slug>/<build-environment>/<local-package>/` and
-published paths are
-`out/<target-slug>/<build-environment>/<local-package>/`.
+Build paths are `<paths.build>/<target-slug>/<build-environment>/<local-package>/`
+and published paths are
+`<paths.out>/<target-slug>/<build-environment>/<local-package>/`.
 
 ## Dependency handoff
 
 Dependency packages are passed as named Podman build contexts
-`deps_<dependency-name>=out/<target-slug>/<build-environment>/<local-package>/`.
+`deps_<dependency-name>=<paths.out>/<target-slug>/<build-environment>/<local-package>/`.
 The package Containerfile consumes them with `COPY --from=deps_<dependency-name>`
 or `RUN --mount=...`; artifacts are files at `<artifact>/<filename>`. The tool
 does not copy or pre-extract dependency trees.
@@ -165,11 +173,15 @@ only the artifacts it needs.
 
 ## Generated build files
 
-`klepkg generate` writes `generated/Makefile` and its deterministic sibling
-`generated/klepkg-build.sh`. The Makefile contains the resolved graph, stamp
+`klepkg generate` writes `.klepkg/generated/Makefile` and its deterministic sibling
+`.klepkg/generated/klepkg-build.sh`. The Makefile contains the resolved graph, stamp
 prerequisites, and per-node build invocations; the helper owns cleanup, secret
 context staging, Podman invocation, output validation, file copying, manifest
-generation, and atomic publication. No archiving is performed on the host. Both
+generation, atomic publication, and a `clean` command for the configured
+build/out roots embedded at generation time. `bundle:clean` invokes that helper
+and then removes `.klepkg/generated/`, preserving `.klepkg/tool`,
+`.klepkg/secrets`, and `.klepkg/repos`; if the helper is absent it can only
+remove generated files and reports the limitation. No archiving is performed on the host. Both
 files execute without `klepkg` and must not be edited by hand. Packages with
 secret arguments receive them through a staged `klepkg_secrets` named build
 context and read-only bind mounts, never as build ARGs; secret files are stamp

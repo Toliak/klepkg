@@ -418,3 +418,121 @@ func TestSelectContainerfileExplicitSelection(t *testing.T) {
 		t.Fatal("expected error for unconfigured variant")
 	}
 }
+
+func TestBundlePathDefaultsAndValidation(t *testing.T) {
+	root := t.TempDir()
+	writeBundle(t, root, minimalBundle)
+	b, err := LoadDeclarative(root)
+	if err != nil {
+		t.Fatalf("LoadDeclarative defaults: %v", err)
+	}
+	if b.Config.Paths.Build != "build" || b.Config.Paths.Out != "out" {
+		t.Fatalf("default paths = %+v, want build/out", b.Config.Paths)
+	}
+
+	valid := t.TempDir()
+	writeBundle(t, valid, strings.Replace(minimalBundle,
+		"default_target: linux/amd64\n",
+		"default_target: linux/amd64\npaths:\n  build: work/build\n  out: artifacts\n", 1))
+	b, err = LoadDeclarative(valid)
+	if err != nil {
+		t.Fatalf("LoadDeclarative custom paths: %v", err)
+	}
+	if b.Config.Paths.Build != "work/build" || b.Config.Paths.Out != "artifacts" {
+		t.Fatalf("custom paths = %+v", b.Config.Paths)
+	}
+}
+
+func TestBundlePathValidationRejectsUnsafePaths(t *testing.T) {
+	cases := []struct {
+		name  string
+		paths string
+		setup func(t *testing.T, root string)
+		want  string
+	}{
+		{
+			name:  "overlapping",
+			paths: "  build: work\n  out: work/out\n",
+			want:  "must be distinct and non-overlapping",
+		},
+		{
+			name:  "equal",
+			paths: "  build: work\n  out: work\n",
+			want:  "must be distinct and non-overlapping",
+		},
+		{
+			name:  "reserved state",
+			paths: "  build: .klepkg\n  out: artifacts\n",
+			want:  "paths.build",
+		},
+		{
+			name:  "reserved wrapper",
+			paths: "  build: klepkgw\n  out: artifacts\n",
+			want:  "conflicts with reserved bundle path",
+		},
+		{
+			name:  "overlaps reserved source directory",
+			paths: "  build: packages/work\n  out: artifacts\n",
+			want:  "conflicts with reserved bundle path",
+		},
+		{
+			name:  "overlaps local repository",
+			paths: "  build: sources/work\n  out: artifacts\n",
+			setup: func(t *testing.T, root string) {
+				t.Helper()
+				data, err := os.ReadFile(filepath.Join(root, BundleFileName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeBundle(t, root, strings.Replace(string(data), "path: packages", "path: sources", 1))
+			},
+			want: "overlaps configured bundle input path",
+		},
+		{
+			name:  "escapes root",
+			paths: "  build: ../outside\n  out: artifacts\n",
+			want:  "paths.build",
+		},
+		{
+			name:  "symlink escape",
+			paths: "  build: build\n  out: escaped\n",
+			setup: func(t *testing.T, root string) {
+				t.Helper()
+				outside := t.TempDir()
+				if err := os.Symlink(outside, filepath.Join(root, "escaped")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "escapes the bundle root via a symlink",
+		},
+		{
+			name:  "existing file",
+			paths: "  build: build\n  out: artifacts\n",
+			setup: func(t *testing.T, root string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(root, "artifacts"), []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "conflicts with non-directory path component",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeBundle(t, root, strings.Replace(minimalBundle,
+				"default_target: linux/amd64\n",
+				"default_target: linux/amd64\npaths:\n"+tc.paths, 1))
+			if tc.setup != nil {
+				tc.setup(t, root)
+			}
+			_, err := LoadDeclarative(root)
+			if err == nil {
+				t.Fatal("LoadDeclarative accepted unsafe paths")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tc.want)
+			}
+		})
+	}
+}

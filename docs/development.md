@@ -41,7 +41,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/klepkg-test-lin
 KLEPKG_E2E=1 KLEPKG_BIN="$PWD/dist/klepkg-test-linux-amd64" uv --directory test run --locked pytest e2e -v
 ```
 
-The fixture covers multiple artifact targets, a cross-compiled artifact target,
+The fixture uses non-default `bundle.yaml` build/out paths and covers multiple
+artifact targets, a cross-compiled artifact target,
 dependency chains, multiple artifacts, raw passthrough, bundle-local renaming
 and dependency context aliases, explicit Containerfile selection, artifact-only
 exports, package-built base images, composed child bundle imports with inherited
@@ -73,7 +74,7 @@ Tagged `v*` releases publish raw per-architecture static binaries (plus optional
 `SHA256SUMS`); there are no runtime archives. The canonical wrapper source is
 `wrapper/klepkgw`; each bundle carries a copy and a `klepkgw.conf` pinning the
 version, release URL, and per-architecture SHA-256 values. The wrapper lazily
-downloads `.tool/klepkg`, verifies downloads against those pins, and executes
+downloads `.klepkg/tool/klepkg`, verifies downloads against those pins, and executes
 the tool directly on the host.
 
 See [design.md](design.md) for the design baseline and `../TODO.md` for

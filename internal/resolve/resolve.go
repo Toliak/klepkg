@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/toliak/klepkg/internal/layout"
 	"github.com/toliak/klepkg/internal/loader"
 	"github.com/toliak/klepkg/internal/model"
 	"github.com/toliak/klepkg/internal/optional"
@@ -78,8 +79,18 @@ func (r *resolver) build() (*model.Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	buildDir := r.bundle.Config.Paths.Build
+	if buildDir == "" {
+		buildDir = layout.DefaultBuildDir
+	}
+	outDir := r.bundle.Config.Paths.Out
+	if outDir == "" {
+		outDir = layout.DefaultOutDir
+	}
 	return &model.Plan{
 		DefaultTarget: r.bundle.Config.DefaultTarget,
+		BuildDir:      buildDir,
+		OutDir:        outDir,
 		Nodes:         nodes,
 		Order:         order,
 		PrereqFiles:   append([]string(nil), r.bundle.Composition.SourceFiles...),

@@ -155,10 +155,10 @@ func TestRenderDeterministic(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Fatal("Render output is not deterministic")
 	}
-	if !bytes.Equal(RenderHelper(), RenderHelper()) {
+	if !bytes.Equal(RenderHelper("build", "out"), RenderHelper("build", "out")) {
 		t.Fatal("helper output is not deterministic")
 	}
-	if bytes.Contains(RenderHelper(), []byte("zstd")) || bytes.Contains(RenderHelper(), []byte("tar --sort")) {
+	if bytes.Contains(RenderHelper("build", "out"), []byte("zstd")) || bytes.Contains(RenderHelper("build", "out"), []byte("tar --sort")) {
 		t.Fatal("helper still contains host archive packaging commands")
 	}
 	for _, want := range []string{
@@ -194,8 +194,8 @@ func TestRenderSecretsUseBindContextMetadata(t *testing.T) {
 	plan := testPlan(t)
 	node := plan.Nodes[plan.Order[0]]
 	node.Secrets = map[string]model.SecretRef{
-		"TOKEN": {Path: ".bundle/secrets/base/TOKEN", Required: true, Present: true},
-		"EMPTY": {Path: ".bundle/secrets/base/EMPTY", Required: false, Present: false},
+		"TOKEN": {Path: ".klepkg/secrets/base/TOKEN", Required: true, Present: true},
+		"EMPTY": {Path: ".klepkg/secrets/base/EMPTY", Required: false, Present: false},
 	}
 	rendered, err := Render(plan)
 	if err != nil {
@@ -203,21 +203,21 @@ func TestRenderSecretsUseBindContextMetadata(t *testing.T) {
 	}
 	text := string(rendered)
 	for _, want := range []string{
-		"--secret 'EMPTY' '.bundle/secrets/base/EMPTY' 'false'",
-		"--secret 'TOKEN' '.bundle/secrets/base/TOKEN' 'true'",
-		".bundle/secrets/base/TOKEN",
+		"--secret 'EMPTY' '.klepkg/secrets/base/EMPTY' 'false'",
+		"--secret 'TOKEN' '.klepkg/secrets/base/TOKEN' 'true'",
+		".klepkg/secrets/base/TOKEN",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("rendered Makefile missing %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, ".bundle/secrets/base/EMPTY .bundle") {
+	if strings.Contains(text, ".klepkg/secrets/base/EMPTY .klepkg") {
 		t.Fatalf("absent optional secret became a prerequisite:\n%s", text)
 	}
 	if strings.Contains(text, "--build-arg 'TOKEN=") || strings.Contains(text, "--no-cache") {
 		t.Fatalf("unexpected secret handling in Makefile:\n%s", text)
 	}
-	helper := string(RenderHelper())
+	helper := string(RenderHelper("build", "out"))
 	for _, want := range []string{
 		`--build-context "klepkg_secrets=$secret_context"`,
 		"uses build secrets; klepkg cannot verify that the published OCI archive does not contain secret material",
@@ -307,7 +307,7 @@ func TestGenerateReplacesChangedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(helper, RenderHelper()) {
+	if !bytes.Equal(helper, RenderHelper("build", "out")) {
 		t.Fatal("changed plan did not replace the helper")
 	}
 }
@@ -413,7 +413,7 @@ func TestHelperSelectEnvironment(t *testing.T) {
 	}
 	dir := t.TempDir()
 	helper := filepath.Join(dir, "klepkg-build.sh")
-	if err := os.WriteFile(helper, RenderHelper(), 0o644); err != nil {
+	if err := os.WriteFile(helper, RenderHelper("build", "out"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	host := "linux/" + runtime.GOARCH
@@ -438,5 +438,79 @@ func TestHelperSelectEnvironment(t *testing.T) {
 	}
 	if _, err := run("", "one="+host, "two="+host); err == nil {
 		t.Fatal("expected ambiguous-match error")
+	}
+}
+
+func TestRenderUsesConfiguredPaths(t *testing.T) {
+	plan := testPlan(t)
+	plan.BuildDir = "work/build"
+	plan.OutDir = "artifacts"
+	rendered, err := Render(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"--work 'work/build/linux-amd64/debian-amd64/base'",
+		"--out 'artifacts/linux-amd64/debian-amd64/base'",
+		"--context 'deps_base' 'artifacts/linux-amd64/debian-amd64/base'",
+	} {
+		if !bytes.Contains(rendered, []byte(want)) {
+			t.Fatalf("rendered Makefile missing %q:\n%s", want, rendered)
+		}
+	}
+	helper := RenderHelper(plan.BuildDir, plan.OutDir)
+	for _, want := range []string{
+		"configured_build_dir='work/build'",
+		"configured_out_dir='artifacts'",
+	} {
+		if !bytes.Contains(helper, []byte(want)) {
+			t.Fatalf("helper missing %q:\n%s", want, helper)
+		}
+	}
+}
+
+func TestRenderRejectsUnsafePlanPaths(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*model.Plan)
+	}{
+		{"absolute build", func(p *model.Plan) { p.BuildDir = "/tmp/build" }},
+		{"escaping out", func(p *model.Plan) { p.OutDir = "../out" }},
+		{"backslash build", func(p *model.Plan) { p.BuildDir = `work\\build` }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plan := testPlan(t)
+			tt.mutate(plan)
+			if _, err := Render(plan); err == nil {
+				t.Fatal("Render accepted unsafe plan paths")
+			}
+		})
+	}
+}
+
+func TestHelperCleanRemovesConfiguredPaths(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"work/build", "artifacts"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "file"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	helper := filepath.Join(dir, "klepkg-build.sh")
+	if err := os.WriteFile(helper, RenderHelper("work/build", "artifacts"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", helper, "clean")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("helper clean: %v\n%s", err, out)
+	}
+	for _, name := range []string{"work/build", "artifacts"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("clean left %s behind: %v", name, err)
+		}
 	}
 }

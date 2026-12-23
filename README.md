@@ -17,7 +17,7 @@ Run these on the host from a bundle root, or pass `--root <dir>`:
 klepkg init [--update]          # materialize repositories and write the lock
 klepkg configure [--defaults]   # collect environment values
 klepkg check                    # validate offline; no writes or Podman
-klepkg generate                 # validate and write generated Makefile + helper
+klepkg generate                 # validate and write .klepkg/generated Makefile + helper
 klepkg schema [bundle|info|arg|bundle-config]  # print an embedded JSON Schema to stdout
 klepkg --version
 ```

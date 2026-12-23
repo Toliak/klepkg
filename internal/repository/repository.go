@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/toliak/klepkg/internal/layout"
 	"github.com/toliak/klepkg/internal/model"
 	"github.com/toliak/klepkg/internal/schema"
 )
@@ -19,12 +20,12 @@ const (
 )
 
 // PackageDir returns the materialization path for a git repository under
-// <root>/.packages/<name>, rejecting names that could escape.
+// <root>/.klepkg/repos/<name>, rejecting names that could escape.
 func PackageDir(root, name string) (string, error) {
 	if err := ValidateName(name); err != nil {
 		return "", err
 	}
-	base := filepath.Join(root, ".packages")
+	base := layout.ReposDir(root)
 	dir := filepath.Join(base, name)
 	if !within(base, dir) {
 		return "", fmt.Errorf("repository %q escapes %s", name, base)
@@ -287,7 +288,7 @@ func NestedBundleRoot(root string, aliases []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := filepath.Join(root, ".packages", ".klepkg", "bundles")
+	base := filepath.Join(layout.ReposDir(root), ".klepkg", "bundles")
 	dir := filepath.Join(append([]string{base}, append(parts, "root")...)...)
 	if !within(base, dir) {
 		return "", fmt.Errorf("bundle path escapes %s", base)
@@ -305,7 +306,7 @@ func NestedRepoDir(root string, aliases []string, name string) (string, error) {
 	if err := ValidateName(name); err != nil {
 		return "", err
 	}
-	base := filepath.Join(root, ".packages", ".klepkg", "bundles")
+	base := filepath.Join(layout.ReposDir(root), ".klepkg", "bundles")
 	dir := filepath.Join(append([]string{base}, append(parts, "repos", name)...)...)
 	if !within(base, dir) {
 		return "", fmt.Errorf("repository path escapes %s", base)

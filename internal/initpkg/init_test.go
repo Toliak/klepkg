@@ -132,7 +132,7 @@ func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
 	if err := Run(root, false, io.Discard); err != nil {
 		t.Fatalf("initial run: %v", err)
 	}
-	checkout := filepath.Join(root, ".packages", "demo")
+	checkout := filepath.Join(root, ".klepkg", "repos", "demo")
 	if got := headCommit(t, checkout); got != first.String() {
 		t.Fatalf("initial checkout = %s, want %s", got, first.String())
 	}
@@ -189,7 +189,7 @@ func TestRunMaterializesSHA256Repository(t *testing.T) {
 			if err := Run(root, false, io.Discard); err != nil {
 				t.Fatalf("initial run: %v", err)
 			}
-			checkout := filepath.Join(root, ".packages", "demo")
+			checkout := filepath.Join(root, ".klepkg", "repos", "demo")
 			if got := headCommit(t, checkout); got != first.String() {
 				t.Fatalf("initial checkout = %s, want %s", got, first.String())
 			}
@@ -262,7 +262,7 @@ func TestRunWithoutGitInPath(t *testing.T) {
 		t.Fatalf("lock source = %q, want %q", got, "file://"+src)
 	}
 
-	checkout, err := git.PlainOpen(filepath.Join(root, ".packages", "demo"))
+	checkout, err := git.PlainOpen(filepath.Join(root, ".klepkg", "repos", "demo"))
 	if err != nil {
 		t.Fatalf("open checkout: %v", err)
 	}
@@ -320,11 +320,11 @@ func TestRunRecursivelyMaterializesComposedBundlesAndRepositories(t *testing.T) 
 	if got := childLock.Repositories["pkgs"].Commit; got != pkgFirst.String() {
 		t.Fatalf("nested repo lock = %s, want %s", got, pkgFirst.String())
 	}
-	childCheckout := filepath.Join(root, ".packages", ".klepkg", "bundles", "child", "root")
+	childCheckout := filepath.Join(root, ".klepkg", "repos", ".klepkg", "bundles", "child", "root")
 	if _, err := os.Stat(filepath.Join(childCheckout, "bundle.yaml")); err != nil {
 		t.Fatalf("child checkout missing: %v", err)
 	}
-	nestedRepo := filepath.Join(root, ".packages", ".klepkg", "bundles", "child", "repos", "pkgs")
+	nestedRepo := filepath.Join(root, ".klepkg", "repos", ".klepkg", "bundles", "child", "repos", "pkgs")
 	got, err := os.ReadFile(filepath.Join(nestedRepo, "file.txt"))
 	if err != nil || string(got) != "pkg one\n" {
 		t.Fatalf("nested checkout = %q, %v", got, err)

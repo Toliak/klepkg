@@ -72,26 +72,62 @@ func nodeTargetSlug(node *model.Node) (string, error) {
 	return platform.Slug(), nil
 }
 
-func nodeWorkDir(node *model.Node) (string, error) {
+func nodeWorkDir(plan *model.Plan, node *model.Node) (string, error) {
 	slug, err := nodeTargetSlug(node)
 	if err != nil {
 		return "", err
 	}
-	return path.Join("build", slug, node.BuildEnvironment, node.LocalName), nil
+	return path.Join(plan.BuildDir, slug, node.BuildEnvironment, node.LocalName), nil
 }
 
-func nodePubDir(node *model.Node) (string, error) {
+func nodePubDir(plan *model.Plan, node *model.Node) (string, error) {
 	slug, err := nodeTargetSlug(node)
 	if err != nil {
 		return "", err
 	}
-	return path.Join("out", slug, node.BuildEnvironment, node.LocalName), nil
+	return path.Join(plan.OutDir, slug, node.BuildEnvironment, node.LocalName), nil
+}
+
+func normalizePlanPaths(plan *model.Plan) error {
+	if plan.BuildDir == "" {
+		plan.BuildDir = "build"
+	}
+	if plan.OutDir == "" {
+		plan.OutDir = "out"
+	}
+	for _, item := range []struct {
+		field string
+		value *string
+	}{
+		{"build directory", &plan.BuildDir},
+		{"output directory", &plan.OutDir},
+	} {
+		value := *item.value
+		if value == "" {
+			return fmt.Errorf("generate: %s must not be empty", item.field)
+		}
+		if strings.HasPrefix(value, "/") || filepath.IsAbs(value) || strings.Contains(value, `\`) {
+			return fmt.Errorf("generate: %s %q must be bundle-relative", item.field, value)
+		}
+		clean := path.Clean(value)
+		if clean != value || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+			return fmt.Errorf("generate: %s %q is not a safe bundle-relative path", item.field, value)
+		}
+		if strings.ContainsRune(value, '\x00') || strings.ContainsAny(value, "\r\n") {
+			return fmt.Errorf("generate: %s %q contains an unsafe character", item.field, value)
+		}
+		*item.value = clean
+	}
+	return nil
 }
 
 // Render builds the complete generated Makefile for plan.
 func Render(plan *model.Plan) ([]byte, error) {
 	if plan == nil {
 		return nil, fmt.Errorf("generate: plan is nil")
+	}
+	if err := normalizePlanPaths(plan); err != nil {
+		return nil, err
 	}
 	nodes, err := prepareNodes(plan)
 	if err != nil {
@@ -137,10 +173,6 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 			return nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
 		}
 	}
-	slug, err := nodeTargetSlug(node)
-	if err != nil {
-		return nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
-	}
 	if _, err := model.ParsePlatform(node.BuildPlatform); err != nil {
 		return nil, fmt.Errorf("generate: node %q build platform: %w", node.ID, err)
 	}
@@ -156,8 +188,14 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 	nodeCopy.OutputType = outputType
 	node = &nodeCopy
 
-	work := path.Join("build", slug, node.BuildEnvironment, node.LocalName)
-	pub := path.Join("out", slug, node.BuildEnvironment, node.LocalName)
+	work, err := nodeWorkDir(plan, node)
+	if err != nil {
+		return nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
+	}
+	pub, err := nodePubDir(plan, node)
+	if err != nil {
+		return nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
+	}
 	nd := &nodeData{
 		Node:  node,
 		Work:  work,
@@ -180,11 +218,11 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 		if !ok || out.Mode != model.OutputModeImage {
 			return nil, fmt.Errorf("generate: node %q base image %q is not an image output of %q", node.ID, source.Artifact, source.NodeID)
 		}
-		sourcePub, err := nodePubDir(sourceNode)
+		sourcePub, err := nodePubDir(plan, sourceNode)
 		if err != nil {
 			return nil, fmt.Errorf("generate: node %q base image source: %w", node.ID, err)
 		}
-		sourceWork, err := nodeWorkDir(sourceNode)
+		sourceWork, err := nodeWorkDir(plan, sourceNode)
 		if err != nil {
 			return nil, fmt.Errorf("generate: node %q base image source: %w", node.ID, err)
 		}
@@ -402,7 +440,7 @@ func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []
 			mode = model.OutputModeRaw
 		}
 
-		published, err := nodePubDir(depNode)
+		published, err := nodePubDir(plan, depNode)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("generate: node %q dependency %q: %w", node.ID, depName, err)
 		}
@@ -436,7 +474,7 @@ func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []
 			contexts = append(contexts, contextSpec{Alias: spec.ContextAlias, Dir: spec.ContextDir})
 		}
 
-		depWork, err := nodeWorkDir(depNode)
+		depWork, err := nodeWorkDir(plan, depNode)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("generate: node %q dependency %q: %w", node.ID, depName, err)
 		}

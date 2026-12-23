@@ -57,7 +57,7 @@ Settled decisions:
 
 ## Commands
 
-- [x] `init`: the bundle wrapper `klepkgw` lazily downloads/verifies `.tool/klepkg` (pinned SHA-256 in `klepkgw.conf`) and invokes it directly on the host — no bootstrap container or root Makefile. `klepkg init` owns repository materialization and lock creation using pure-Go go-git v6 (no Git CLI), supporting both SHA-1 and SHA-256 repositories. Configuration is a separate explicit step; `init` is the only `klepkg` command that may materialize repositories over the network, while wrapper tool acquisition is lazy for all `klepkg:*` commands (§16, items 1-2).
+- [x] `init`: the bundle wrapper `klepkgw` lazily downloads/verifies `.klepkg/tool/klepkg` (pinned SHA-256 in `klepkgw.conf`) and invokes it directly on the host — no bootstrap container or root Makefile. `klepkg init` owns repository materialization and lock creation using pure-Go go-git v6 (no Git CLI), supporting both SHA-1 and SHA-256 repositories. Configuration is a separate explicit step; `init` is the only `klepkg` command that may materialize repositories over the network, while wrapper tool acquisition is lazy for all `klepkg:*` commands (§16, items 1-2).
 - [x] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [x] `check`: read-only, offline, no Podman, no writes.
 - [x] `generate`: run exactly the same validation, then emit the Makefile and build helper; offline, no Podman, no Make, no builds.
@@ -68,8 +68,8 @@ Settled decisions:
 ## Wrapper
 
 - [x] Provide the canonical wrapper source at `wrapper/klepkgw`; bundles carry a self-contained copy and shell-compatible `klepkgw.conf`. No `klepkg` command installs or updates the wrapper.
-- [x] Dispatch generic `klepkg:*` pass-through commands with lazy acquisition of `.tool/klepkg`; prefer `curl`, fall back to `wget`, verify downloads against pinned SHA-256 before execution, install atomically, and re-copy environment-supplied `KLEPKG_FILE` development binaries without checksum verification; a `KLEPKG_FILE` set only in `klepkgw.conf` is ignored.
-- [x] Dispatch `bundle:build` through `generated/Makefile` and `bundle:clean` directly, without acquiring or requiring the tool.
+- [x] Dispatch generic `klepkg:*` pass-through commands with lazy acquisition of `.klepkg/tool/klepkg`; prefer `curl`, fall back to `wget`, verify downloads against pinned SHA-256 before execution, install atomically, and re-copy environment-supplied `KLEPKG_FILE` development binaries without checksum verification; a `KLEPKG_FILE` set only in `klepkgw.conf` is ignored.
+- [x] Dispatch `bundle:build` through `.klepkg/generated/Makefile` and `bundle:clean` through the generated helper plus `.klepkg/generated/` removal, without acquiring or requiring the tool or YAML parsing.
 - [x] Add wrapper tests in `test/e2e/test_klepkgw.py`; keep no wrapper test files in bundles.
 
 ## Configure
@@ -82,7 +82,7 @@ Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<A
 - [x] Validate types, required values, enums, regexes, and paths; errors identify the variable and file.
 - [x] Never echo or log secret values; mask them in any output.
 - [x] Write resolved non-secret overrides atomically to committed root `bundle-config.yaml`; preserve bundle-local/derived and `${...}` wiring entries (rewrites drop comments/formatting, documented in `docs/configuration.md`).
-- [x] Write secrets separately as restrictive-permission per-secret files under `.bundle/secrets/<local-package>/<ARG>`; never place them in generated Makefiles, manifests, ARG values, logs, or committed files.
+- [x] Write secrets separately as restrictive-permission per-secret files under `.klepkg/secrets/<local-package>/<ARG>`; never place them in generated Makefiles, manifests, ARG values, logs, or committed files.
 - [x] Make re-runs idempotent; have `check` verify that every required variable has a valid resolved value.
 - [x] Keep `configure` local: no network, no Podman, no builds.
 - [x] Resolve package-scoped values and pass non-secret values as build ARGs; stage secret-typed values into the `klepkg_secrets` named build context for read-only bind mounts, with cache-aware bind-mount checksums and unconditional warnings for image outputs (`docs/design.md` §16, item 5).
@@ -95,10 +95,11 @@ Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<A
 - [x] Generate compact per-node Makefile invocations and a deterministic generated shell helper; rootfs builds use artifact-only final Containerfile stages with local Podman `--build-context`, `--output type=local,dest=...`, `--build-arg BASE_IMAGE=...`, and target platform; image builds publish an OCI archive and consuming nodes load it for `BASE_IMAGE`.
 - [x] Select environments per package/target from allowlists and the host platform, supporting mixed-environment invocation and explicit allowed `BUILD_ENVIRONMENT` overrides.
 - [x] Support optional `PACKAGE` (all packages for `TARGET`), `TARGET=all`, and `PACKAGE=<name> TARGET=all` via generated stamp selection with explicit unknown-selection errors.
-- [x] Generate flattened `build/<target-slug>/<build-environment>/<local-package>/` and matching `out/` paths, byte-identical file copies for explicit Containerfile-produced outputs, expanded target-variable placeholders, hashes, manifests with source/platform provenance, and atomic publication; no host archiving or successful stamp/partial output on failure.
+- [x] Generate flattened `<paths.build>/<target-slug>/<build-environment>/<local-package>/` and matching `<paths.out>/` paths, with optional safe `bundle.yaml` `paths.build`/`paths.out` roots (defaults `build`/`out`), byte-identical file copies for explicit Containerfile-produced outputs, expanded target-variable placeholders, hashes, manifests with source/platform provenance, and atomic publication; no host archiving or successful stamp/partial output on failure.
 - [x] Add rebuild dependencies on recipes, overlays, Containerfiles, targets, ARG values, and dependency artifacts.
 - [x] Keep it non-recursive, deterministic, inspectable, and executable with `make -j`.
 - [x] Ensure the result parses no YAML and invokes neither `klepkg` nor Git.
+- [x] Move fixed tool, secret, repository, and generated state under the ignored `.klepkg/` root; keep configurable build/out roots in `bundle.yaml` and expose helper-backed `clean` for them.
 
 ## Tests and CI
 

@@ -2,14 +2,28 @@
 
 The canonical bundle entry point is `wrapper/klepkgw`; each bundle carries a
 checked-in copy and a shell-compatible `klepkgw.conf` with version, release
-URL, and per-architecture SHA-256 pins. The wrapper lazily downloads the static
-tool to `.tool/klepkg` for any `klepkg:*` command and dispatches `bundle:*`
-actions separately. For downloads it verifies the asset against the
-per-architecture SHA-256 pins before execution and caches a matching
-`.tool/klepkg` without network access.
+URL, and per-architecture SHA-256 pins. All fixed runtime state lives under the
+ignored `.klepkg/` root. The wrapper lazily downloads the static tool to
+`.klepkg/tool/klepkg` for any `klepkg:*` command and dispatches `bundle:*`
+actions separately: `bundle:build` runs `.klepkg/generated/Makefile`, and
+`bundle:clean` delegates removal of configured build/out roots to
+`.klepkg/generated/klepkg-build.sh` before removing `.klepkg/generated/`. For
+downloads it verifies the asset against the per-architecture SHA-256 pins
+before execution and caches a matching `.klepkg/tool/klepkg` without network
+access.
 
 No `klepkg` command installs or updates the wrapper. `bundle:*` commands never
 download or require `klepkg`.
+
+## Bundle actions
+
+`bundle:build` requires `.klepkg/generated/Makefile` and GNU Make. `bundle:clean`
+requires only a POSIX shell and coreutils; when the generated helper exists it
+removes the build and output directories recorded at generation time, then the
+wrapper removes `.klepkg/generated/` while preserving `.klepkg/tool/`,
+`.klepkg/secrets/`, and `.klepkg/repos/`. If the helper is absent, the wrapper
+removes generated files only and warns that configured build/out directories
+could not be discovered.
 
 ## `klepkgw.conf`
 
@@ -35,7 +49,7 @@ is unavailable.
 ## Local development binary
 
 Set `KLEPKG_FILE` through the environment to a binary path. The wrapper treats
-it as a trusted local source, copies it and atomically replaces `.tool/klepkg`
+it as a trusted local source, copies it and atomically replaces `.klepkg/tool/klepkg`
 on every invocation, and skips SHA-256 checks, architecture checks, and
 downloader prerequisites, so a rebuilt binary takes effect without updating
 hashes. A `KLEPKG_FILE` set only in `klepkgw.conf` is ignored. Missing or

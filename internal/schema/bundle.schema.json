@@ -19,6 +19,10 @@
       "$ref": "#/$defs/platform",
       "description": "Artifact platform used when a build does not name a target explicitly."
     },
+    "paths": {
+      "$ref": "#/$defs/bundlePaths",
+      "description": "Bundle-relative build state and published output directories."
+    },
     "build_environments": {
       "type": "object",
       "minProperties": 1,
@@ -61,6 +65,25 @@
       "type": "string",
       "pattern": "^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?$",
       "description": "Canonical platform in os/arch or os/arch/variant form."
+    },
+    "bundlePath": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$",
+      "description": "Safe bundle-relative path made of /-separated segments."
+    },
+    "bundlePaths": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "build": {
+          "$ref": "#/$defs/bundlePath",
+          "description": "Bundle-relative working directory; defaults to build."
+        },
+        "out": {
+          "$ref": "#/$defs/bundlePath",
+          "description": "Bundle-relative published artifact directory; defaults to out."
+        }
+      }
     },
     "renames": {
       "type": "object",

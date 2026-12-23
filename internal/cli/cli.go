@@ -10,6 +10,7 @@ import (
 	"github.com/toliak/klepkg/internal/configure"
 	"github.com/toliak/klepkg/internal/generate"
 	"github.com/toliak/klepkg/internal/initpkg"
+	"github.com/toliak/klepkg/internal/layout"
 	"github.com/toliak/klepkg/internal/resolve"
 	"github.com/toliak/klepkg/internal/schema"
 )
@@ -74,7 +75,7 @@ Commands:
   init        Materialize repositories and write the lock
   configure   Collect environment values
   check       Validate the bundle without writing
-  generate    Validate and write generated/Makefile
+  generate    Validate and write .klepkg/generated/Makefile
   schema [bundle|info|arg|bundle-config]  Print an embedded JSON Schema to stdout`)
 }
 
@@ -168,7 +169,7 @@ func (r Runner) runGenerate(args []string) int {
 	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 	fs.SetOutput(r.Stderr)
 	root := fs.String("root", ".", "bundle root")
-	output := fs.String("output", "", "output path (default generated/Makefile)")
+	output := fs.String("output", "", "output path (default .klepkg/generated/Makefile)")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
@@ -179,7 +180,7 @@ func (r Runner) runGenerate(args []string) int {
 	r.printWarnings(plan.Warnings)
 	path := *output
 	if path == "" {
-		path = filepath.Join(*root, "generated", "Makefile")
+		path = filepath.Join(layout.GeneratedDir(*root), "Makefile")
 	}
 	if err := generate.Generate(plan, path); err != nil {
 		return r.fail(err)

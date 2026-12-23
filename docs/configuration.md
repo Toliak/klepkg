@@ -86,7 +86,7 @@ preserve comments or hand-authored formatting.
 `./klepkgw klepkg:configure` runs `klepkg configure` directly on the host. It
 loads package `ARG.yaml` definitions, prompts for package variables not
 supplied by expressions, updates non-secret values in `bundle-config.yaml`, and
-writes secret values to `.bundle/secrets/<local-package>/<ARG>` files. It preserves
+writes secret values to `.klepkg/secrets/<local-package>/<ARG>` files. It preserves
 bundle-local and `${...}` wiring entries, but rewrites `bundle-config.yaml`
 deterministically: hand-authored comments and formatting are not preserved.
 Re-runs are idempotent and use existing answers as defaults.
@@ -109,8 +109,8 @@ variable is not already configured.
 ## Secrets
 
 Secret values are stored one file per secret at
-`.bundle/secrets/<local-package>/<ARG>` with `0600` file permissions and `0700`
-directories under an ignored `.bundle/` directory. Each file contains the exact
+`.klepkg/secrets/<local-package>/<ARG>` with `0600` file permissions and `0700`
+directories under the ignored `.klepkg/` state directory. Each file contains the exact
 secret bytes, without trimming. `configure` writes and reconciles these files
 atomically; an external mechanism may also populate them at runtime. Secrets
 are never stored in `bundle-config.yaml`.

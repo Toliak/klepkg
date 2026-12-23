@@ -38,20 +38,21 @@ supports SHA-1 and SHA-256 repositories.
 
 ## Lifecycle
 
-1. `./klepkgw klepkg:init` lazily acquires `.tool/klepkg` if needed and runs
+1. `./klepkgw klepkg:init` lazily acquires `.klepkg/tool/klepkg` if needed and runs
    `klepkg init`, which materializes the declared repositories and composed
-   child bundles (recursively) under `.packages/` and writes the recursive
+   child bundles (recursively) under `.klepkg/repos/` and writes the recursive
    `repositories.lock`.
 2. `./klepkgw klepkg:configure` runs `klepkg configure` directly on the host. It
    reads package `ARG.yaml` definitions, updates non-secret values in
-   `bundle-config.yaml`, and writes per-secret files under `.bundle/secrets/`
+   `bundle-config.yaml`, and writes per-secret files under `.klepkg/secrets/`
    when secret values are provided. Initialization does not create
    configuration automatically.
 3. `./klepkgw klepkg:check` validates the composed bundle offline on the host
    with no Podman, writes, or validation-time network access. Nested bundles and
    repositories must already be initialized and locked.
 4. `./klepkgw klepkg:generate` runs the same validation and writes
-   `generated/Makefile` and `generated/klepkg-build.sh` atomically. A failed
+   `.klepkg/generated/Makefile` and `.klepkg/generated/klepkg-build.sh`
+   atomically. A failed
    generation leaves the previous Makefile untouched.
 5. `./klepkgw bundle:build [PACKAGE=<name>] [TARGET=<platform>] [BUILD_ENVIRONMENT=<name>]`
    invokes the generated Makefile and its helper, which use local Podman.
@@ -61,14 +62,19 @@ supports SHA-1 and SHA-256 repositories.
    selects the unique allowed host-native build environment from its
    repository/package allowlist; `BUILD_ENVIRONMENT=<name>` overrides it when
    allowed. Mixed environments can build in one invocation.
-6. `./klepkgw bundle:clean` removes `build/`, `out/`, and `generated/`.
+6. `./klepkgw bundle:clean` invokes the generated helper to remove the
+   configured `paths.build` and `paths.out` directories, then removes
+   `.klepkg/generated/`. It preserves `.klepkg/tool/`, `.klepkg/secrets/`, and
+   `.klepkg/repos/`. Without the generated helper it removes only generated
+   files and reports that configured build/out directories could not be
+   discovered.
 
 `check` and `generate` share one composed loader and resolver. `check` is
 read-only; `generate` validates and renders the same resolved plan. Both are
 offline and Podman-free once the tool is installed; child bundles and nested
 repositories come from the initialized workspace and recursive lock.
 
-Any `klepkg:*` command may download the tool when `.tool/klepkg` is missing or
+Any `klepkg:*` command may download the tool when `.klepkg/tool/klepkg` is missing or
 does not match `klepkgw.conf`. Once installed and verified, later `klepkg:`
 commands reuse it without network access. Only wrapper tool acquisition and
 `klepkg init` repository materialization may use network access.
@@ -78,7 +84,7 @@ commands reuse it without network access. Only wrapper tool acquisition and
 All `klepkg` commands run directly on the host; there is no bootstrap container,
 runner script, or root Makefile. `./klepkgw` is a thin POSIX-shell entry point
 that dispatches `klepkg:*` pass-through commands or `bundle:*` actions.
-`bundle:build` delegates to `generated/Makefile` and its generated
+`bundle:build` delegates to `.klepkg/generated/Makefile` and its generated
 `klepkg-build.sh` helper, which invoke local Podman for each build node.
 
 A user who distrusts host execution can run the entire workflow inside their
@@ -115,12 +121,12 @@ materialized repository, so run `init` first and commit the resulting
 
 ## Recovery and cleanup
 
-- Re-download the tool: remove `.tool/klepkg` and run any `./klepkgw klepkg:*`
+- Re-download the tool: remove `.klepkg/tool/klepkg` and run any `./klepkgw klepkg:*`
   command, such as `./klepkgw klepkg:init`.
-- Re-materialize repositories: remove `.packages/` and run
+- Re-materialize repositories: remove `.klepkg/repos/` and run
   `./klepkgw klepkg:init`.
 - Reset configuration answers: edit or remove `bundle-config.yaml` and
-  `.bundle/secrets/`, then run `./klepkgw klepkg:configure`.
+  `.klepkg/secrets/`, then run `./klepkgw klepkg:configure`.
 - Remove build outputs: `./klepkgw bundle:clean`.
 - After changing package definitions, rerun `./klepkgw klepkg:check`,
   `./klepkgw klepkg:generate`, and the relevant `./klepkgw bundle:build`.

@@ -16,9 +16,15 @@ const (
 type Bundle struct {
 	Schema            int                         `yaml:"schema"`
 	DefaultTarget     string                      `yaml:"default_target"`
+	Paths             BundlePaths                 `yaml:"paths"`
 	BuildEnvironments map[string]BuildEnvironment `yaml:"build_environments"`
 	Repositories      map[string]Repository       `yaml:"repositories"`
 	Bundles           map[string]BundleRef        `yaml:"bundles"`
+}
+
+type BundlePaths struct {
+	Build string `yaml:"build"`
+	Out   string `yaml:"out"`
 }
 
 type BundleRef struct {
@@ -165,6 +171,8 @@ type ArgSpec struct {
 
 type Plan struct {
 	DefaultTarget string
+	BuildDir      string
+	OutDir        string
 	Nodes         map[string]*Node
 	Order         []string
 	PrereqFiles   []string

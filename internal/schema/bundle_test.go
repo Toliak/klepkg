@@ -97,6 +97,16 @@ repositories:
 			want: []string{"default_target"},
 		},
 		{
+			name: "unknown paths field",
+			body: validBundle() + "paths:\n  bogus: x\n",
+			want: []string{`bogus: unknown field "bogus"`},
+		},
+		{
+			name: "invalid paths value",
+			body: validBundle() + "paths:\n  build: ../escape\n",
+			want: []string{"paths.build"},
+		},
+		{
 			name: "invalid environment name",
 			body: strings.Replace(validBundle(), "debian-amd64:", "../evil:", 1),
 			want: []string{`unknown field "../evil"`},
@@ -257,7 +267,7 @@ func TestBundleSchemaCoversModelFields(t *testing.T) {
 		schema map[string]json.RawMessage
 	}{
 		{reflect.TypeOf(model.Bundle{}), doc.Properties},
-		{reflect.TypeOf(model.BuildEnvironment{}), doc.Defs["buildEnvironment"].Properties},
+		{reflect.TypeOf(model.BundlePaths{}), doc.Defs["bundlePaths"].Properties},
 		{reflect.TypeOf(model.BaseRef{}), doc.Defs["baseSource"].Properties},
 		{reflect.TypeOf(model.Repository{}), doc.Defs["repository"].Properties},
 		{reflect.TypeOf(model.BundlePackage{}), doc.Defs["packageSelection"].Properties},

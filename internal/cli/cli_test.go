@@ -30,7 +30,7 @@ func TestInitDoesNotCreateConfiguration(t *testing.T) {
 	if code := runner.Run([]string{"init", "--root", root}); code != ExitOK {
 		t.Fatalf("init exit = %d, stderr = %s", code, stderr.String())
 	}
-	if _, err := os.Stat(filepath.Join(root, ".bundle")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(root, ".klepkg", "secrets")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("init created configuration state: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "repositories.lock")); err != nil {

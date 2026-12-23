@@ -12,7 +12,7 @@ import (
 )
 
 func bundleDir(root string) string {
-	return filepath.Join(root, loader.BundleStateDir)
+	return loader.SecretsDir(root)
 }
 
 func configPath(root string) string {
