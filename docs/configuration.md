@@ -103,7 +103,10 @@ preserve comments or hand-authored formatting.
 `./klepkgw klepkg:configure` runs `klepkg configure` directly on the host. It
 loads package `ARG.yaml` definitions, prompts for package variables not
 supplied by expressions, updates non-secret values in `bundle-config.yaml`, and
-writes secret values to `.klepkg/secrets/<local-package>/<ARG>` files. It preserves
+writes secret values to `.klepkg/secrets/<local-package>/<ARG>` files. Each
+interactive prompt displays the scoped `<local-package>/<ARG>` path together with
+its `prompt` description, or the path alone when no description is set, so
+parameters can be attributed to their package. It preserves
 bundle-local and `${...}` wiring entries, but rewrites `bundle-config.yaml`
 deterministically: hand-authored comments and formatting are not preserved.
 Re-runs are idempotent and use existing answers as defaults.

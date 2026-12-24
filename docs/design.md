@@ -389,7 +389,7 @@ References use `${NAME}` within the current scope (package defaults resolve same
 
 ### Dialog
 
-`klepkg configure` is a kickstart-like, ordered prompt sequence over package-declared variables not supplied by expressions. Existing answers become the new defaults, so re-running is idempotent. Non-interactive modes include `--defaults`, `--answers FILE`, and environment-supplied values (`KLEPKG_<LOCAL>__<ARG>` or `KLEPKG_<ARG>`) for CI. Secret input is never echoed, is masked in output, and is excluded from logs.
+`klepkg configure` is a kickstart-like, ordered prompt sequence over package-declared variables not supplied by expressions. Each interactive prompt displays the scoped `<local-package>/<ARG>` identifier alongside the package-provided description, or the identifier alone when no description is defined. Existing answers become the new defaults, so re-running is idempotent. Non-interactive modes include `--defaults`, `--answers FILE`, and environment-supplied values (`KLEPKG_<LOCAL>__<ARG>` or `KLEPKG_<ARG>`) for CI. Secret input is never echoed, is masked in output, and is excluded from logs.
 
 `configure` is local: no network access, no Podman, no builds. It writes non-default non-secret overrides atomically to `bundle-config.yaml`, preserves bundle-local/derived and `${...}` entries, and rewrites the file deterministically (comments and hand-authored formatting are not preserved; documented in `configuration.md`).
 

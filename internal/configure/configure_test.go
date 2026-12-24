@@ -313,9 +313,24 @@ values:
 	}
 }
 
+func TestInteractivePromptShowsScopedPath(t *testing.T) {
+	root := t.TempDir()
+	writeBundle(t, root, "args:\n  VERSION:\n    prompt: app version\n    type: string\n    default: \"1.0\"\n  MODE:\n    type: string\n    default: fast\n")
+
+	var output bytes.Buffer
+	if err := Run(Options{Root: root, Input: strings.NewReader("\n\n"), Output: &output}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"app/VERSION — app version [1.0]:", "app/MODE [fast]:"} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("output missing %q: %s", want, output.String())
+		}
+	}
+}
+
 func TestInteractiveSecretIsNotEchoed(t *testing.T) {
 	root := t.TempDir()
-	writeBundle(t, root, "args:\n  TOKEN:\n    type: secret\n")
+	writeBundle(t, root, "args:\n  TOKEN:\n    prompt: API token\n    type: secret\n")
 
 	var output bytes.Buffer
 	if err := Run(Options{Root: root, Input: strings.NewReader("hunter2\n"), Output: &output}); err != nil {
@@ -323,6 +338,20 @@ func TestInteractiveSecretIsNotEchoed(t *testing.T) {
 	}
 	if strings.Contains(output.String(), "hunter2") {
 		t.Fatalf("secret value was echoed: %s", output.String())
+	}
+	if !strings.Contains(output.String(), "app/TOKEN — API token: ") {
+		t.Fatalf("prompt missing scoped path and description: %s", output.String())
+	}
+
+	output.Reset()
+	if err := Run(Options{Root: root, Input: strings.NewReader("\n"), Output: &output}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "hunter2") {
+		t.Fatalf("secret value was echoed: %s", output.String())
+	}
+	if !strings.Contains(output.String(), "app/TOKEN — API token [set]: ") {
+		t.Fatalf("prompt missing set marker: %s", output.String())
 	}
 
 	values, err := LoadValues(root)

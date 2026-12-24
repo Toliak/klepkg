@@ -170,9 +170,9 @@ func LoadValues(root string) (map[string]string, error) {
 }
 
 func prompt(reader *bufio.Reader, output io.Writer, variable model.Variable, current string) (string, bool, error) {
-	label := variable.Prompt
-	if label == "" {
-		label = variable.ID
+	label := variable.ID
+	if variable.Prompt != "" {
+		label += " — " + variable.Prompt
 	}
 	if len(variable.Choices) > 0 && variable.Type != loader.VarTypeSecret {
 		for _, choice := range variable.Choices {
