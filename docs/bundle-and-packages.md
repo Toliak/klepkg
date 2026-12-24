@@ -150,8 +150,21 @@ need archives create them inside the Containerfile.
 Image packages declare or imply exactly one `mode: image` output and require the
 target artifact platform to equal the selected build platform; the build saves
 an OCI archive under `<paths.out>/` for use as a package-built base image. Image
-outputs may set `export_filename` (default `<output>.oci.tar`); flat export only
-renames the archive and does not change its embedded OCI tag.
+outputs require a literal `name` used for optional Podman export (an implicit
+output defaults its name to the package name), and may set `export_filename`
+(default `<output>.oci.tar`); flat export only renames the archive and does not
+change its embedded OCI tag.
+
+With `oci_export.enabled: true` in `bundle.yaml`, every selected image package is
+also loaded into local Podman storage after a successful build and tagged as
+`<oci_export.prefix><output.name>:<resolved version>` with no inserted slash,
+`latest` tag, or platform suffix. The prefix is required when enabled and the
+combined reference is validated during `check` and `generate`; duplicate
+references that can be selected together are rejected. Export is a post-build
+phase of the generated `build` target, so it also runs for no-op rebuilds using
+the published archive and preserves successful package stamps if only the
+Podman load/tag step fails. Final tagged images are left in Podman storage by
+`bundle:clean`.
 
 Recipes receive both `KLEPKG_BUILD_PLATFORM`/`KLEPKG_BUILD_OS`/`KLEPKG_BUILD_ARCH`
 (and variant) and

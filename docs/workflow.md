@@ -62,7 +62,10 @@ supports SHA-1 and SHA-256 repositories.
    `PACKAGE` builds all compatible packages for `TARGET`. Each package/target
    selects the unique allowed host-native build environment from its
    repository/package allowlist; `BUILD_ENVIRONMENT=<name>` overrides it when
-   allowed. Mixed environments can build in one invocation.
+   allowed. Mixed environments can build in one invocation. When
+   `bundle.yaml` enables `oci_export`, selected image packages are loaded into
+   local Podman storage and tagged `<prefix><name>:<version>` after their stamp
+   succeeds; this also runs on no-op rebuilds.
 6. `./klepkgw bundle:dist [TARGET=<platform>]` invokes the generated Makefile
    `dist` target, which builds the selected target's nodes and atomically
    replaces `<paths.dist>/` with flat versioned artifacts named by each
@@ -71,7 +74,8 @@ supports SHA-1 and SHA-256 repositories.
 7. `./klepkgw bundle:clean` invokes the generated helper to remove the
    configured `paths.build`, `paths.out`, and `paths.dist` directories, then
    removes `.klepkg/generated/`. It preserves `.klepkg/tool/`,
-   `.klepkg/secrets/`, and `.klepkg/repos/`. Without the generated helper it
+   `.klepkg/secrets/`, `.klepkg/repos/`, and final images exported to local
+   Podman storage. Without the generated helper it
    removes only generated files and reports that configured build/out/dist
    directories could not be discovered.
 

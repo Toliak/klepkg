@@ -38,6 +38,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    name: base
 containerfiles:
   - file: Containerfile
     family: debian
@@ -97,6 +98,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    name: base
     path: /out/image
 containerfiles:
   - file: Containerfile
@@ -105,6 +107,46 @@ containerfiles:
     build_platforms: [linux/amd64]
 `,
 			want: []string{`unknown field "path"`},
+		},
+		{
+			name: "image output without name",
+			body: `schema: 1
+name: base
+version: "1"
+output_type: image
+outputs:
+  image:
+    mode: image
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`,
+			want: []string{"name"},
+		},
+		{
+			name: "image output with invalid name",
+			body: `schema: 1
+name: base
+version: "1"
+output_type: image
+outputs:
+  image:
+    mode: image
+    name: Bad/Name
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`,
+			want: []string{"name"},
+		},
+		{
+			name: "rootfs output with name",
+			body: strings.Replace(validInfo(), "    path: /out/data", "    path: /out/data\n    name: app", 1),
+			want: []string{"name"},
 		},
 		{
 			name: "rootfs output with image mode",
@@ -132,8 +174,10 @@ output_type: image
 outputs:
   one:
     mode: image
+    name: base
   two:
     mode: image
+    name: base
 containerfiles:
   - file: Containerfile
     family: debian

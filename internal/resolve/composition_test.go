@@ -201,6 +201,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    name: image
 containerfiles:
   - file: Containerfile
     family: debian

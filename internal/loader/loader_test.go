@@ -234,7 +234,7 @@ func TestExpandOutputsExportFilenameUsesVersionAndPlatform(t *testing.T) {
 		t.Fatal("validateOutputs accepted escaping export_filename template")
 	}
 	badImage := map[string]model.Output{
-		"image": {Mode: model.OutputModeImage, ExportFilename: "image-${KLEPKG_PACKAGE_VERSION}.oci.tar"},
+		"image": {Mode: model.OutputModeImage, Name: "image", ExportFilename: "image-${KLEPKG_PACKAGE_VERSION}.oci.tar"},
 	}
 	if _, err := validateOutputs("INFO.yaml", badImage, model.OutputTypeImage, "app"); err != nil {
 		t.Fatalf("image export_filename rejected: %v", err)
@@ -602,5 +602,25 @@ func TestBundlePathValidationRejectsUnsafePaths(t *testing.T) {
 				t.Fatalf("error %q does not contain %q", err.Error(), tc.want)
 			}
 		})
+	}
+}
+
+func TestValidateOutputsImageNameDefaultsOnlyForImplicitImage(t *testing.T) {
+	implicit, err := validateOutputs("INFO.yaml", nil, model.OutputTypeImage, "app-image")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := implicit["app-image"]; got.Name != "app-image" || !got.Implicit || got.Mode != model.OutputModeImage {
+		t.Fatalf("implicit image output = %#v", got)
+	}
+	if _, err := validateOutputs("INFO.yaml", map[string]model.Output{
+		"image": {Mode: model.OutputModeImage},
+	}, model.OutputTypeImage, "app"); err == nil || !strings.Contains(err.Error(), "require a name") {
+		t.Fatalf("explicit image without name error = %v", err)
+	}
+	if _, err := validateOutputs("INFO.yaml", map[string]model.Output{
+		"data": {Path: "/out/data", Name: "app"},
+	}, model.OutputTypeRootfs, "app"); err == nil || !strings.Contains(err.Error(), "only valid on image outputs") {
+		t.Fatalf("rootfs output with name error = %v", err)
 	}
 }

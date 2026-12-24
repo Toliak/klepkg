@@ -13,6 +13,11 @@ import (
 )
 
 var validNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var imageNameRE = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*$`)
+
+func validImageName(s string) bool {
+	return imageNameRE.MatchString(s)
+}
 
 // ValidName reports whether s is a safe repository, package, target, output, or
 // variable identifier. It rejects path separators and leading dots so names can
@@ -383,8 +388,11 @@ func ExpandOutputs(outputs map[string]model.Output, values map[string]string) (m
 func validateOutputs(infoPath string, outputs map[string]model.Output, outputType, packageName string) (map[string]model.Output, error) {
 	if len(outputs) == 0 {
 		if outputType == model.OutputTypeImage {
+			if !validImageName(packageName) {
+				return nil, fmt.Errorf("%s: invalid default image name %q", infoPath, packageName)
+			}
 			return map[string]model.Output{
-				packageName: {Mode: model.OutputModeImage, Implicit: true},
+				packageName: {Mode: model.OutputModeImage, Name: packageName, Implicit: true},
 			}, nil
 		}
 		return nil, fmt.Errorf("%s: rootfs packages require at least one output", infoPath)
@@ -405,6 +413,12 @@ func validateOutputs(infoPath string, outputs map[string]model.Output, outputTyp
 			if out.Path != "" || out.Filename != "" {
 				return nil, fmt.Errorf("%s: output %q: image outputs must not set path or filename", infoPath, name)
 			}
+			if out.Name == "" {
+				return nil, fmt.Errorf("%s: output %q: image outputs require a name", infoPath, name)
+			}
+			if !validImageName(out.Name) {
+				return nil, fmt.Errorf("%s: output %q: invalid image name %q", infoPath, name, out.Name)
+			}
 			if out.ExportFilename != "" {
 				if err := validateExportFilenameTemplate(out.ExportFilename); err != nil {
 					return nil, fmt.Errorf("%s: output %q: export_filename: %w", infoPath, name, err)
@@ -414,6 +428,9 @@ func validateOutputs(infoPath string, outputs map[string]model.Output, outputTyp
 			out.Implicit = false
 			result[name] = out
 			continue
+		}
+		if out.Name != "" {
+			return nil, fmt.Errorf("%s: output %q: name is only valid on image outputs", infoPath, name)
 		}
 		if mode == "" {
 			mode = model.OutputModeRaw

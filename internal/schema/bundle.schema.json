@@ -23,6 +23,10 @@
       "$ref": "#/$defs/bundlePaths",
       "description": "Bundle-relative build state and published output directories."
     },
+    "oci_export": {
+      "$ref": "#/$defs/ociExport",
+      "description": "Optional automatic export of built image packages into local Podman storage."
+    },
     "build_environments": {
       "type": "object",
       "minProperties": 1,
@@ -88,6 +92,44 @@
           "description": "Bundle-relative flat export directory; defaults to dist."
         }
       }
+    },
+    "ociExport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Export selected image packages into local Podman storage after builds."
+        },
+        "prefix": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\s]+$",
+          "description": "Literal prefix concatenated with the package image name before :version."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "required": [
+              "prefix"
+            ]
+          }
+        }
+      ]
     },
     "renames": {
       "type": "object",

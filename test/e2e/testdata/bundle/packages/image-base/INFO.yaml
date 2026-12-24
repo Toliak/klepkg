@@ -11,4 +11,5 @@ containerfiles:
 outputs:
   image:
     mode: image
+    name: image-base
     export_filename: image-base-${KLEPKG_PACKAGE_VERSION}.oci.tar

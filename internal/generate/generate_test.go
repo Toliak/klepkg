@@ -649,3 +649,137 @@ func TestGeneratedMakefileDistTargetRunsWithoutKlepkgOrPodman(t *testing.T) {
 		t.Fatalf("unknown target dist: %v\n%s", err, out)
 	}
 }
+
+func imageOnlyPlan(t *testing.T) *model.Plan {
+	t.Helper()
+	plan := testPlan(t)
+	base := plan.Nodes[plan.Order[0]]
+	base.OutputType = model.OutputTypeImage
+	base.Outputs = map[string]model.Output{
+		"image": {Mode: model.OutputModeImage, Name: "base-image", ExportFilename: "base-1.0.0.oci.tar"},
+	}
+	base.OCIReference = "localhost/base-image:1.0.0"
+	base.Dependencies = nil
+	plan.Nodes = map[string]*model.Node{base.ID: base}
+	plan.Order = []string{base.ID}
+	plan.OCIExportEnabled = true
+	plan.OCIPrefix = "localhost/"
+	return plan
+}
+
+func TestRenderOCIExportFlags(t *testing.T) {
+	plan := imageOnlyPlan(t)
+	rendered, err := Render(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rendered)
+	for _, want := range []string{
+		"OCI_FLAGS__debian-amd64__linux-amd64__base := --oci 'out/linux-amd64/debian-amd64/base/image.oci.tar' 'localhost/klepkg-linux-amd64-debian-amd64-base:image' 'localhost/base-image:1.0.0'",
+		"ALL_OCI_VARS := OCI_FLAGS__linux-amd64__base",
+		"TARGET_OCI_FLAGS__linux-amd64 = $(foreach v,$(TARGET_OCI_VARS__linux-amd64),$($(v)))",
+		"PACKAGE_OCI_FLAGS__base = $(foreach v,$(PACKAGE_OCI_VARS__base),$($(v)))",
+		"oci-export",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("rendered Makefile missing %q", want)
+		}
+	}
+	if strings.Contains(text, "latest") {
+		t.Fatal("rendered Makefile contains latest tag")
+	}
+}
+
+func TestHelperOCIExportLoadsAndTags(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "klepkg-build.sh")
+	if err := os.WriteFile(helper, RenderHelper("build", "out", "dist"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(dir, "image.oci.tar")
+	if err := os.WriteFile(archive, []byte("oci"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "podman.log")
+	podman := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte(podman), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", helper, "oci-export", "--oci", archive, "localhost/temp:image", "localhost/final:1.0")
+	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("helper oci-export: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "load -i " + archive + "\ntag localhost/temp:image localhost/final:1.0\nimage rm localhost/temp:image\n"
+	if string(got) != want {
+		t.Fatalf("podman log = %q, want %q", got, want)
+	}
+}
+
+func TestGeneratedMakefileNoOpBuildExportsOCI(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("build environment selection fixture is linux/amd64")
+	}
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make is not installed")
+	}
+	plan := imageOnlyPlan(t)
+	root := t.TempDir()
+	makefile := filepath.Join(root, ".klepkg", "generated", "Makefile")
+	if err := Generate(plan, makefile); err != nil {
+		t.Fatal(err)
+	}
+	node := plan.Nodes[plan.Order[0]]
+	archive := filepath.Join(root, "out", "linux-amd64", "debian-amd64", "base", "image.oci.tar")
+	if err := os.MkdirAll(filepath.Dir(archive), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archive, []byte("oci"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stamp := filepath.Join(root, "build", "linux-amd64", "debian-amd64", "base", ".stamp")
+	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stamp, []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stampTime := time.Now().Add(time.Hour)
+	if err := os.Chtimes(stamp, stampTime, stampTime); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(root, "podman.log")
+	podman := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte(podman), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("make", "-f", ".klepkg/generated/Makefile", "build")
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("make build: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tempTag := "localhost/klepkg-linux-amd64-debian-amd64-base:image"
+	finalRef := node.OCIReference
+	archiveRel := filepath.Join("out", "linux-amd64", "debian-amd64", "base", "image.oci.tar")
+	want := "load -i " + archiveRel + "\ntag " + tempTag + " " + finalRef + "\nimage rm " + tempTag + "\n"
+	if string(got) != want {
+		t.Fatalf("podman log = %q, want %q", got, want)
+	}
+}

@@ -551,6 +551,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    name: app
 containerfiles:
   - file: Containerfile
     family: debian
@@ -857,6 +858,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    name: base-image
 containerfiles:
   - file: Containerfile
     family: debian-seed
@@ -938,6 +940,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    name: base
 containerfiles:
   - file: Containerfile
     family: debian-seed
@@ -990,6 +993,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    name: base
 containerfiles:
   - file: Containerfile
     family: debian-seed
@@ -1043,6 +1047,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    name: base
 containerfiles:
   - file: Containerfile
     family: debian
@@ -1077,6 +1082,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    name: base
 containerfiles:
   - file: Containerfile
     family: debian
@@ -1653,4 +1659,160 @@ containerfiles:
 			assertPlanError(t, root, tc.want)
 		})
 	}
+}
+
+func TestOCIExportResolvesConcatenatedReference(t *testing.T) {
+	root := defaultBundle(t)
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: "1.2.3"
+output_type: image
+outputs:
+  image:
+    mode: image
+    name: my-image
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	patchBundle(t, root, strings.Replace(minimalBundleForResolve, "repositories:", `oci_export:
+  enabled: true
+  prefix: "localhost/"
+repositories:`, 1))
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.OCIExportEnabled || plan.OCIPrefix != "localhost/" {
+		t.Fatalf("plan OCI export = %v %q", plan.OCIExportEnabled, plan.OCIPrefix)
+	}
+	node := plan.Nodes[model.NodeID("local", "app", "linux/amd64", "debian-amd64")]
+	if node == nil {
+		t.Fatalf("missing node: %#v", plan.Nodes)
+	}
+	if node.OCIReference != "localhost/my-image:1.2.3" {
+		t.Fatalf("OCI reference = %q", node.OCIReference)
+	}
+	if strings.Contains(node.OCIReference, "latest") || strings.Contains(node.OCIReference, "amd64") {
+		t.Fatalf("unexpected OCI reference suffix: %q", node.OCIReference)
+	}
+
+	root = defaultBundle(t)
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: "1.2.3"
+output_type: image
+outputs:
+  image:
+    mode: image
+    name: my-image
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	patchBundle(t, root, strings.Replace(minimalBundleForResolve, "repositories:", `oci_export:
+  enabled: true
+  prefix: "registry.example.com/team-"
+repositories:`, 1))
+	plan, err = LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node = plan.Nodes[model.NodeID("local", "app", "linux/amd64", "debian-amd64")]
+	if node == nil || node.OCIReference != "registry.example.com/team-my-image:1.2.3" {
+		t.Fatalf("concatenated OCI reference = %#v", node)
+	}
+}
+
+func TestOCIExportDisabledAndRootfsIgnored(t *testing.T) {
+	root := defaultBundle(t)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.OCIExportEnabled || plan.OCIPrefix != "" {
+		t.Fatalf("plan OCI export = %v %q", plan.OCIExportEnabled, plan.OCIPrefix)
+	}
+	if node := plan.Nodes[model.NodeID("local", "app", "linux/amd64", "debian-amd64")]; node == nil || node.OCIReference != "" {
+		t.Fatalf("rootfs node OCI reference = %#v", node)
+	}
+
+	root = defaultBundle(t)
+	patchBundle(t, root, strings.Replace(minimalBundleForResolve, "repositories:", `oci_export:
+  enabled: true
+  prefix: "localhost/"
+repositories:`, 1))
+	plan, err = LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node := plan.Nodes[model.NodeID("local", "app", "linux/amd64", "debian-amd64")]; node == nil || node.OCIReference != "" {
+		t.Fatalf("rootfs node OCI reference = %#v", node)
+	}
+}
+
+func TestOCIExportValidationErrors(t *testing.T) {
+	bundleWithOCI := func(prefix string) string {
+		return strings.Replace(minimalBundleForResolve, "repositories:", "oci_export:\n  enabled: true\n  prefix: "+prefix+"\nrepositories:", 1)
+	}
+	imageInfo := func(name, version string) string {
+		return `schema: 1
+name: app
+version: "` + version + `"
+output_type: image
+outputs:
+  image:
+    mode: image
+    name: ` + name + `
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`
+	}
+
+	t.Run("invalid tag", func(t *testing.T) {
+		root := defaultBundle(t)
+		writeFile(t, root, "packages/app/INFO.yaml", imageInfo("app-image", "1.2.3+build"))
+		patchBundle(t, root, bundleWithOCI(`"localhost/"`))
+		assertPlanError(t, root, "version", "OCI tag")
+	})
+	t.Run("invalid repository", func(t *testing.T) {
+		root := defaultBundle(t)
+		writeFile(t, root, "packages/app/INFO.yaml", imageInfo("app-image", "1.2.3"))
+		patchBundle(t, root, bundleWithOCI(`"localhost/Upper-"`))
+		assertPlanError(t, root, "invalid OCI repository")
+	})
+	t.Run("duplicate reference across packages", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, root, "bundle.yaml", `schema: 1
+default_target: linux/amd64
+oci_export:
+  enabled: true
+  prefix: "localhost/"
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
+    base_image: docker.io/library/debian:latest
+repositories:
+  local:
+    packages:
+      - name: app
+      - name: other
+    type: local
+    path: packages
+`)
+		writeFile(t, root, "repositories.lock", "schema: 1\nrepositories: {}\n")
+		writeFile(t, root, "packages/app/INFO.yaml", imageInfo("shared-image", "1.2.3"))
+		writeFile(t, root, "packages/app/Containerfile", "FROM scratch\n")
+		writeFile(t, root, "packages/other/INFO.yaml", strings.Replace(imageInfo("shared-image", "1.2.3"), "name: app", "name: other", 1))
+		writeFile(t, root, "packages/other/Containerfile", "FROM scratch\n")
+		assertPlanError(t, root, "duplicate OCI image reference", "localhost/shared-image:1.2.3")
+	})
 }

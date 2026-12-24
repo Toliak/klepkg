@@ -7,7 +7,21 @@ rules and optional allowlisted build environments), reusable
 or a package-built base image referencing its sole image output and
 `source_environment`), and `default_target`. Targets are artifact platforms
 derived from package `containerfiles` selectors, one target per artifact
-platform.
+platform. Optional `oci_export` controls automatic local Podman export of image
+packages:
+
+```yaml
+oci_export:
+  enabled: true
+  prefix: "localhost/"
+```
+
+When enabled, a built image output with `name: my-image` and resolved package
+version `1.2.3` is loaded into local Podman storage and tagged exactly as
+`<prefix><name>:<version>` — for example `localhost/my-image:1.2.3`. The prefix
+is concatenated literally with no inserted `/`; there is no `latest` tag and no
+platform suffix. `prefix` is required and non-empty when enabled, and the final
+reference must be a valid OCI repository name and tag.
 
 Variable definitions live in each selected package's `ARG.yaml` and are scoped
 as `<local-package>/<ARG>`. No secret value belongs in committed files.

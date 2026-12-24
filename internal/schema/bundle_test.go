@@ -32,6 +32,10 @@ func TestValidateBundleAcceptsValidConfiguration(t *testing.T) {
 	if err := ValidateBundle("bundle.yaml", []byte(validBundle())); err != nil {
 		t.Fatalf("valid bundle rejected: %v", err)
 	}
+	withOCI := strings.Replace(validBundle(), "default_target: linux/amd64", "default_target: linux/amd64\noci_export:\n  enabled: true\n  prefix: localhost/", 1)
+	if err := ValidateBundle("bundle.yaml", []byte(withOCI)); err != nil {
+		t.Fatalf("valid bundle with oci_export rejected: %v", err)
+	}
 }
 
 func TestValidateBundleAcceptsNestedPackagePath(t *testing.T) {
@@ -95,6 +99,21 @@ repositories:
 			name: "invalid default target platform",
 			body: strings.Replace(validBundle(), "default_target: linux/amd64", "default_target: amd64", 1),
 			want: []string{"default_target"},
+		},
+		{
+			name: "oci export enabled without prefix",
+			body: strings.Replace(validBundle(), "default_target: linux/amd64", "default_target: linux/amd64\noci_export:\n  enabled: true", 1),
+			want: []string{"prefix"},
+		},
+		{
+			name: "unknown oci export field",
+			body: strings.Replace(validBundle(), "default_target: linux/amd64", "default_target: linux/amd64\noci_export:\n  enabled: false\n  bogus: true", 1),
+			want: []string{`unknown field "bogus"`},
+		},
+		{
+			name: "invalid oci export prefix",
+			body: strings.Replace(validBundle(), "default_target: linux/amd64", "default_target: linux/amd64\noci_export:\n  enabled: true\n  prefix: \"bad prefix\"", 1),
+			want: []string{"prefix"},
 		},
 		{
 			name: "unknown paths field",
@@ -268,6 +287,7 @@ func TestBundleSchemaCoversModelFields(t *testing.T) {
 	}{
 		{reflect.TypeOf(model.Bundle{}), doc.Properties},
 		{reflect.TypeOf(model.BundlePaths{}), doc.Defs["bundlePaths"].Properties},
+		{reflect.TypeOf(model.OCIExport{}), doc.Defs["ociExport"].Properties},
 		{reflect.TypeOf(model.BaseRef{}), doc.Defs["baseSource"].Properties},
 		{reflect.TypeOf(model.Repository{}), doc.Defs["repository"].Properties},
 		{reflect.TypeOf(model.BundlePackage{}), doc.Defs["packageSelection"].Properties},

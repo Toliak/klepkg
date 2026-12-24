@@ -195,6 +195,28 @@ if [ "$command_name" = "dist" ]; then
 	dist=''
 	exit 0
 fi
+if [ "$command_name" = "oci-export" ]; then
+	while [ "$#" -gt 0 ]; do
+		[ "$1" = "--oci" ] || die "unknown oci-export option: $1"
+		[ "$#" -ge 4 ] || die "--oci requires three values"
+		archive=$2
+		export_tag=$3
+		final_ref=$4
+		shift 4
+		[ -n "$archive" ] || die "OCI archive path must not be empty"
+		[ -n "$export_tag" ] || die "temporary image tag must not be empty"
+		[ -n "$final_ref" ] || die "final image reference must not be empty"
+		[ -f "$archive" ] || die "missing OCI archive: $archive"
+		podman load -i "$archive" >/dev/null
+		image_tag=$export_tag
+		podman tag "$image_tag" "$final_ref"
+		if [ "$final_ref" != "$export_tag" ]; then
+			podman image rm "$image_tag" >/dev/null 2>&1 || true
+		fi
+		image_tag=''
+	done
+	exit 0
+fi
 [ "$command_name" = "build" ] || die "unsupported helper command: $command_name"
 
 target=''

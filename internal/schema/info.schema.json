@@ -168,6 +168,10 @@
           "const": "raw",
           "description": "Rootfs outputs are published as byte-identical files."
         },
+        "name": {
+          "not": {},
+          "description": "Not allowed on rootfs outputs; image outputs declare their local image name here."
+        },
         "filename": {
           "type": "string",
           "description": "Optional published basename; defaults to the basename of path. Supports reserved ${KLEPKG_BUILD_*} and ${KLEPKG_ARTIFACT_*} placeholders that expand to a valid basename."
@@ -183,12 +187,18 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "mode"
+        "mode",
+        "name"
       ],
       "properties": {
         "mode": {
           "const": "image",
           "description": "OCI image archive output."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*$",
+          "description": "Local image name appended to the bundle OCI prefix."
         },
         "export_filename": {
           "type": "string",

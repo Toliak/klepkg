@@ -14,6 +14,8 @@ import (
 )
 
 var metadataTokenRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+var ociTagRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+var ociRepositoryRE = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]+)?/)?[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*$`)
 
 type resolver struct {
 	bundle *loader.Bundle
@@ -79,6 +81,9 @@ func (r *resolver) build() (*model.Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := r.resolveOCIExports(nodes); err != nil {
+		return nil, err
+	}
 	if err := r.resolveDependencies(nodes); err != nil {
 		return nil, err
 	}
@@ -99,15 +104,69 @@ func (r *resolver) build() (*model.Plan, error) {
 		distDir = layout.DefaultDistDir
 	}
 	return &model.Plan{
-		DefaultTarget: r.bundle.Config.DefaultTarget,
-		BuildDir:      buildDir,
-		OutDir:        outDir,
-		DistDir:       distDir,
-		Nodes:         nodes,
-		Order:         order,
-		PrereqFiles:   append([]string(nil), r.bundle.Composition.SourceFiles...),
-		Warnings:      r.planWarnings(order, nodes),
+		DefaultTarget:    r.bundle.Config.DefaultTarget,
+		BuildDir:         buildDir,
+		OutDir:           outDir,
+		DistDir:          distDir,
+		OCIExportEnabled: r.bundle.Config.OCIExport.Enabled,
+		OCIPrefix:        r.bundle.Config.OCIExport.Prefix,
+		Nodes:            nodes,
+		Order:            order,
+		PrereqFiles:      append([]string(nil), r.bundle.Composition.SourceFiles...),
+		Warnings:         r.planWarnings(order, nodes),
 	}, nil
+}
+
+func (r *resolver) resolveOCIExports(nodes map[string]*model.Node) error {
+	if !r.bundle.Config.OCIExport.Enabled {
+		return nil
+	}
+	bundlePath := filepath.Join(r.bundle.Root, loader.BundleFileName)
+	prefix := r.bundle.Config.OCIExport.Prefix
+	if prefix == "" {
+		return fmt.Errorf("%s: oci_export.prefix must not be empty when oci_export.enabled is true", bundlePath)
+	}
+	type owner struct {
+		key    string
+		nodeID string
+	}
+	seen := map[string]owner{}
+	ids := make([]string, 0, len(nodes))
+	for id := range nodes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		node := nodes[id]
+		if node.OutputType != model.OutputTypeImage {
+			continue
+		}
+		if len(node.Outputs) != 1 {
+			return fmt.Errorf("%s: package %q: image package has %d outputs, want 1", bundlePath, node.LocalName, len(node.Outputs))
+		}
+		var output model.Output
+		for _, out := range node.Outputs {
+			output = out
+		}
+		repository := prefix + output.Name
+		if !ociRepositoryRE.MatchString(repository) {
+			return fmt.Errorf("%s: package %q target %q: invalid OCI repository %q", bundlePath, node.LocalName, node.Target, repository)
+		}
+		if !ociTagRE.MatchString(node.PackageVersion) {
+			return fmt.Errorf("%s: package %q: version %q is not a valid OCI tag", bundlePath, node.LocalName, node.PackageVersion)
+		}
+		ref := repository + ":" + node.PackageVersion
+		node.OCIReference = ref
+		key := node.Target + "\x00" + node.LocalName
+		if prev, ok := seen[ref]; ok {
+			if prev.key != key {
+				return fmt.Errorf("%s: duplicate OCI image reference %q from nodes %q and %q", bundlePath, ref, prev.nodeID, node.ID)
+			}
+			continue
+		}
+		seen[ref] = owner{key: key, nodeID: node.ID}
+	}
+	return nil
 }
 
 func (r *resolver) planWarnings(order []string, nodes map[string]*model.Node) []string {

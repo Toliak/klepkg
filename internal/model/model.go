@@ -18,6 +18,7 @@ type Bundle struct {
 	DefaultTarget     string                      `yaml:"default_target"`
 	Paths             BundlePaths                 `yaml:"paths"`
 	BuildEnvironments map[string]BuildEnvironment `yaml:"build_environments"`
+	OCIExport         OCIExport                   `yaml:"oci_export"`
 	Repositories      map[string]Repository       `yaml:"repositories"`
 	Bundles           map[string]BundleRef        `yaml:"bundles"`
 }
@@ -26,6 +27,11 @@ type BundlePaths struct {
 	Build string `yaml:"build"`
 	Out   string `yaml:"out"`
 	Dist  string `yaml:"dist"`
+}
+
+type OCIExport struct {
+	Enabled bool   `yaml:"enabled"`
+	Prefix  string `yaml:"prefix"`
 }
 
 type BundleRef struct {
@@ -143,6 +149,7 @@ type ContainerfileSelector struct {
 type Output struct {
 	Path           string `yaml:"path"`
 	Mode           string `yaml:"mode"`
+	Name           string `yaml:"name"`
 	Filename       string `yaml:"filename"`
 	ExportFilename string `yaml:"export_filename"`
 	Implicit       bool   `yaml:"-"`
@@ -172,14 +179,16 @@ type ArgSpec struct {
 }
 
 type Plan struct {
-	DefaultTarget string
-	BuildDir      string
-	OutDir        string
-	DistDir       string
-	Nodes         map[string]*Node
-	Order         []string
-	PrereqFiles   []string
-	Warnings      []string
+	DefaultTarget    string
+	BuildDir         string
+	OutDir           string
+	DistDir          string
+	OCIExportEnabled bool
+	OCIPrefix        string
+	Nodes            map[string]*Node
+	Order            []string
+	PrereqFiles      []string
+	Warnings         []string
 }
 
 type Node struct {
@@ -201,6 +210,7 @@ type Node struct {
 	Args             map[string]string
 	Secrets          map[string]SecretRef
 	Outputs          map[string]Output
+	OCIReference     string
 	Dependencies     []ArtifactRef
 }
 
