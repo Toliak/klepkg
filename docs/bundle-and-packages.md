@@ -23,7 +23,7 @@ writes the exact embedded schema to stdout, for example:
 - `bundle.yaml` — single declarative configuration: package references,
   reusable `build_environments` (`build_platform`, `family`, and either a pinned
   base image or a package-built image reference), `repositories`, optional
-  composed `bundles`, default target, and optional `paths` (`build`/`out`)
+  composed `bundles`, default target, and optional `paths` (`build`/`out`/`dist`)
 - `bundle-config.yaml` — committed non-secret configuration values and wiring
   expressions keyed by bundle-local value name or `<local-package>/<ARG>`
 - `repositories.lock` — resolved external repository revisions
@@ -38,8 +38,9 @@ writes the exact embedded schema to stdout, for example:
     generated build files
 - `packages/` — optional bundle-local packages
 - `bundles/` — optional bundle-local child bundles
-- `<paths.build>/` and `<paths.out>/` — build state and published artifacts
-  (defaults `build` and `out`, configurable through `bundle.yaml` `paths`)
+- `<paths.build>/`, `<paths.out>/`, and `<paths.dist>/` — build state, published
+  artifacts, and flat exports (defaults `build`, `out`, and `dist`, configurable
+  through `bundle.yaml` `paths`)
 
 ## Bundle declarations
 
@@ -53,10 +54,11 @@ recipe `RUN --mount=type=bind,from=klepkg_secrets,source=<ARG>,...` instructions
 image-output packages that declare secrets emit an unconditional warning because
 the tool cannot verify the final image rootfs is clean.
 
-The optional top-level `paths` mapping selects bundle-relative `build` and
-`out` roots; omitted fields default to `build` and `out`. Both paths must be
-safe, distinct, non-overlapping, free of symlink escapes, and must not overlap
-`.klepkg` or configured bundle inputs. Child bundle `paths` are ignored.
+The optional top-level `paths` mapping selects bundle-relative `build`, `out`,
+and `dist` roots; omitted fields default to `build`, `out`, and `dist`. All
+paths must be safe, pairwise distinct, non-overlapping, free of symlink escapes,
+and must not overlap `.klepkg` or configured bundle inputs. Child bundle `paths`
+are ignored.
 
 A package selection may set `path` to a repository-relative directory such as
 `github/ls-go`; when omitted it defaults to `name`. `name` remains the package
@@ -130,19 +132,26 @@ Containerfiles, and optional `overlay/`.
 with a `family`, supported `artifact_platforms`, and supported
 `build_platforms`. Compatibility and Containerfile selection are derived from
 those entries; overlapping Cartesian entries for the same `(family,
-artifact_platform, build_platform)` are errors.
+artifact_platform, build_platform)` are errors. `version` may reference a
+same-package ARG (`version: ${PINP_VERSION}`); configured values resolve before
+build nodes are created. `revision` remains literal.
 
 `output_type` is `rootfs` (default) or `image`. Rootfs packages must end in an
 artifact-only stage because builds use local Podman `--output`; they must
 declare explicit single-file `outputs` (`mode: raw`, the default) produced by
 the Containerfile. Output `path` and `filename` support reserved
 `${KLEPKG_BUILD_*}` and `${KLEPKG_ARTIFACT_*}` placeholders expanded per node.
-The tool publishes those files byte-identically and creates no archives on the
-host; recipes that need archives create them inside the Containerfile.
+Optional `export_filename` controls the flat export basename and additionally
+supports `${KLEPKG_PACKAGE_VERSION}`; it is separate from `filename` so
+dependency context paths stay stable across version bumps. The tool publishes
+those files byte-identically and creates no archives on the host; recipes that
+need archives create them inside the Containerfile.
 
 Image packages declare or imply exactly one `mode: image` output and require the
 target artifact platform to equal the selected build platform; the build saves
-an OCI archive under `<paths.out>/` for use as a package-built base image.
+an OCI archive under `<paths.out>/` for use as a package-built base image. Image
+outputs may set `export_filename` (default `<output>.oci.tar`); flat export only
+renames the archive and does not change its embedded OCI tag.
 
 Recipes receive both `KLEPKG_BUILD_PLATFORM`/`KLEPKG_BUILD_OS`/`KLEPKG_BUILD_ARCH`
 (and variant) and
@@ -156,7 +165,11 @@ environments in one invocation.
 
 Build paths are `<paths.build>/<target-slug>/<build-environment>/<local-package>/`
 and published paths are
-`<paths.out>/<target-slug>/<build-environment>/<local-package>/`.
+`<paths.out>/<target-slug>/<build-environment>/<local-package>/`. Flat exports
+are written directly under `<paths.dist>/` by filename using each output's
+`export_filename`; export filenames must be unique among nodes selected together, so
+multi-target packages normally include `${KLEPKG_ARTIFACT_ARCH}` (or another
+platform placeholder).
 
 ## Dependency handoff
 
@@ -177,8 +190,10 @@ only the artifacts it needs.
 `.klepkg/generated/klepkg-build.sh`. The Makefile contains the resolved graph, stamp
 prerequisites, and per-node build invocations; the helper owns cleanup, secret
 context staging, Podman invocation, output validation, file copying, manifest
-generation, atomic publication, and a `clean` command for the configured
-build/out roots embedded at generation time. `bundle:clean` invokes that helper
+generation, atomic publication, flat `dist` publication, and a `clean` command
+for the configured build/out/dist roots embedded at generation time. The
+generated `dist` target builds the selected `TARGET` (default target, or
+`TARGET=all`) and replaces `<paths.dist>/` atomically. `bundle:clean` invokes that helper
 and then removes `.klepkg/generated/`, preserving `.klepkg/tool`,
 `.klepkg/secrets`, and `.klepkg/repos`; if the helper is absent it can only
 remove generated files and reports the limitation. No archiving is performed on the host. Both

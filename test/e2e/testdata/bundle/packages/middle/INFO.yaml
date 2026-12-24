@@ -17,5 +17,7 @@ build_dependencies:
 outputs:
   data:
     path: /out/data.txt
+    export_filename: middle-${KLEPKG_PACKAGE_VERSION}-${KLEPKG_ARTIFACT_ARCH}-data.txt
   note:
     path: /out/note.txt
+    export_filename: middle-${KLEPKG_PACKAGE_VERSION}-${KLEPKG_ARTIFACT_ARCH}-note.txt

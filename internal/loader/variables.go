@@ -176,6 +176,29 @@ func (rc *ResolvedConfiguration) Expand(value string) (string, error) {
 	})
 }
 
+// ExpandPackage resolves ${NAME} references against one package's ARG values.
+// Only unqualified same-package references are allowed; secret values are
+// rejected.
+func (rc *ResolvedConfiguration) ExpandPackage(packageLocal, value string) (string, error) {
+	return expandTokens(value, func(name string) (string, error) {
+		if strings.Contains(name, "/") {
+			return "", fmt.Errorf("package metadata may only reference arguments in the same package")
+		}
+		if !ValidName(name) {
+			return "", fmt.Errorf("invalid variable reference %q", name)
+		}
+		id := packageLocal + "/" + name
+		resolved, ok := rc.Values[id]
+		if !ok {
+			return "", fmt.Errorf("undefined variable %q", name)
+		}
+		if rc.Secret[id] {
+			return "", fmt.Errorf("secret variable %q cannot be expanded", name)
+		}
+		return resolved, nil
+	})
+}
+
 // ValidVariableRef reports whether a reference is a bundle-local name or a
 // package-scoped package/ARG identifier.
 func ValidVariableRef(name string) bool {

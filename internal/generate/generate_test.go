@@ -155,10 +155,10 @@ func TestRenderDeterministic(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Fatal("Render output is not deterministic")
 	}
-	if !bytes.Equal(RenderHelper("build", "out"), RenderHelper("build", "out")) {
+	if !bytes.Equal(RenderHelper("build", "out", "dist"), RenderHelper("build", "out", "dist")) {
 		t.Fatal("helper output is not deterministic")
 	}
-	if bytes.Contains(RenderHelper("build", "out"), []byte("zstd")) || bytes.Contains(RenderHelper("build", "out"), []byte("tar --sort")) {
+	if bytes.Contains(RenderHelper("build", "out", "dist"), []byte("zstd")) || bytes.Contains(RenderHelper("build", "out", "dist"), []byte("tar --sort")) {
 		t.Fatal("helper still contains host archive packaging commands")
 	}
 	for _, want := range []string{
@@ -178,6 +178,13 @@ func TestRenderDeterministic(t *testing.T) {
 		"--context 'deps_base'",
 		"--artifact 'lib' 'raw' '/out/lib.txt' 'lib/lib.txt'",
 		"--manifest-build-environment 'debian-amd64'",
+		"--manifest-version '1.0'",
+		"--manifest-revision '1'",
+		"dist: $$(if $$(filter all,$$(TARGET)),$$(ALL_SELECTED_STAMPS),$$(TARGET_SELECTED_STAMPS))",
+		"sh '$(KLEPKG_HELPER)' dist",
+		"--dest 'dist'",
+		"$(if $(filter all,$(TARGET)),$(ALL_DIST_FLAGS),$(TARGET_DIST_FLAGS__$(TARGET_SLUG)))",
+		"DIST_FLAGS__debian-amd64__linux-amd64__base := --export 'out/linux-amd64/debian-amd64/base/lib/lib.txt' 'lib.txt' --export 'out/linux-amd64/debian-amd64/base/src/src.tar.gz' 'src.tar.gz'",
 		"--build-platform 'linux/amd64'",
 		"--artifact-platform 'linux/amd64'",
 		"--arg 'KLEPKG_BUILD_PLATFORM=linux/amd64'",
@@ -217,7 +224,7 @@ func TestRenderSecretsUseBindContextMetadata(t *testing.T) {
 	if strings.Contains(text, "--build-arg 'TOKEN=") || strings.Contains(text, "--no-cache") {
 		t.Fatalf("unexpected secret handling in Makefile:\n%s", text)
 	}
-	helper := string(RenderHelper("build", "out"))
+	helper := string(RenderHelper("build", "out", "dist"))
 	for _, want := range []string{
 		`--build-context "klepkg_secrets=$secret_context"`,
 		"uses build secrets; klepkg cannot verify that the published OCI archive does not contain secret material",
@@ -307,7 +314,7 @@ func TestGenerateReplacesChangedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(helper, RenderHelper("build", "out")) {
+	if !bytes.Equal(helper, RenderHelper("build", "out", "dist")) {
 		t.Fatal("changed plan did not replace the helper")
 	}
 }
@@ -338,7 +345,7 @@ func TestRenderImageOutputAndPackageBase(t *testing.T) {
 		Containerfile:    containerfile,
 		Args:             map[string]string{"BASE_IMAGE": "docker.io/library/debian:latest"},
 		Outputs: map[string]model.Output{
-			"image": {Mode: model.OutputModeImage},
+			"image": {Mode: model.OutputModeImage, ExportFilename: "base-v1.0.0.oci.tar"},
 		},
 	}
 	app := &model.Node{
@@ -383,6 +390,7 @@ func TestRenderImageOutputAndPackageBase(t *testing.T) {
 		"--base-image-archive 'out/linux-amd64/seed-env/base/image.oci.tar'",
 		"--output-type 'image'",
 		"--artifact 'image' 'image' '' 'image.oci.tar'",
+		"DIST_FLAGS__seed-env__linux-amd64__base := --export 'out/linux-amd64/seed-env/base/image.oci.tar' 'base-v1.0.0.oci.tar'",
 	} {
 		if !bytes.Contains(rendered, []byte(want)) {
 			t.Fatalf("rendered Makefile missing %q:\n%s", want, text)
@@ -413,7 +421,7 @@ func TestHelperSelectEnvironment(t *testing.T) {
 	}
 	dir := t.TempDir()
 	helper := filepath.Join(dir, "klepkg-build.sh")
-	if err := os.WriteFile(helper, RenderHelper("build", "out"), 0o644); err != nil {
+	if err := os.WriteFile(helper, RenderHelper("build", "out", "dist"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	host := "linux/" + runtime.GOARCH
@@ -445,6 +453,7 @@ func TestRenderUsesConfiguredPaths(t *testing.T) {
 	plan := testPlan(t)
 	plan.BuildDir = "work/build"
 	plan.OutDir = "artifacts"
+	plan.DistDir = "release"
 	rendered, err := Render(plan)
 	if err != nil {
 		t.Fatal(err)
@@ -453,15 +462,17 @@ func TestRenderUsesConfiguredPaths(t *testing.T) {
 		"--work 'work/build/linux-amd64/debian-amd64/base'",
 		"--out 'artifacts/linux-amd64/debian-amd64/base'",
 		"--context 'deps_base' 'artifacts/linux-amd64/debian-amd64/base'",
+		"--dest 'release'",
 	} {
 		if !bytes.Contains(rendered, []byte(want)) {
 			t.Fatalf("rendered Makefile missing %q:\n%s", want, rendered)
 		}
 	}
-	helper := RenderHelper(plan.BuildDir, plan.OutDir)
+	helper := RenderHelper(plan.BuildDir, plan.OutDir, plan.DistDir)
 	for _, want := range []string{
 		"configured_build_dir='work/build'",
 		"configured_out_dir='artifacts'",
+		"configured_dist_dir='release'",
 	} {
 		if !bytes.Contains(helper, []byte(want)) {
 			t.Fatalf("helper missing %q:\n%s", want, helper)
@@ -476,6 +487,7 @@ func TestRenderRejectsUnsafePlanPaths(t *testing.T) {
 	}{
 		{"absolute build", func(p *model.Plan) { p.BuildDir = "/tmp/build" }},
 		{"escaping out", func(p *model.Plan) { p.OutDir = "../out" }},
+		{"escaping dist", func(p *model.Plan) { p.DistDir = "../dist" }},
 		{"backslash build", func(p *model.Plan) { p.BuildDir = `work\\build` }},
 	}
 	for _, tt := range tests {
@@ -491,7 +503,7 @@ func TestRenderRejectsUnsafePlanPaths(t *testing.T) {
 
 func TestHelperCleanRemovesConfiguredPaths(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"work/build", "artifacts"} {
+	for _, name := range []string{"work/build", "artifacts", "release"} {
 		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -500,7 +512,7 @@ func TestHelperCleanRemovesConfiguredPaths(t *testing.T) {
 		}
 	}
 	helper := filepath.Join(dir, "klepkg-build.sh")
-	if err := os.WriteFile(helper, RenderHelper("work/build", "artifacts"), 0o644); err != nil {
+	if err := os.WriteFile(helper, RenderHelper("work/build", "artifacts", "release"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("sh", helper, "clean")
@@ -508,9 +520,132 @@ func TestHelperCleanRemovesConfiguredPaths(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("helper clean: %v\n%s", err, out)
 	}
-	for _, name := range []string{"work/build", "artifacts"} {
+	for _, name := range []string{"work/build", "artifacts", "release"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Fatalf("clean left %s behind: %v", name, err)
 		}
+	}
+}
+
+func TestRenderRejectsDuplicateExportFilename(t *testing.T) {
+	plan := testPlan(t)
+	nodes := plan.Nodes
+	nodes[plan.Order[0]].Outputs["lib"] = model.Output{Path: "/out/lib.txt", Mode: model.OutputModeRaw, Filename: "lib.txt", ExportFilename: "same.txt"}
+	nodes[plan.Order[1]].Outputs["bin"] = model.Output{Path: "/out/bin.txt", Mode: model.OutputModeRaw, Filename: "bin.txt", ExportFilename: "same.txt"}
+	if _, err := Render(plan); err == nil || !strings.Contains(err.Error(), "duplicate export filename") {
+		t.Fatalf("Render duplicate export error = %v", err)
+	}
+}
+
+func TestHelperDistPublishesAndReplaces(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "klepkg-build.sh")
+	if err := os.WriteFile(helper, RenderHelper("build", "out", "dist"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src1 := filepath.Join(dir, "src1")
+	src2 := filepath.Join(dir, "src2")
+	if err := os.WriteFile(src1, []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src2, []byte("two"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command("sh", append([]string{helper, "dist"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("--dest", "dist", "--export", src1, "pkg-1.0.tar.zst", "--export", src2, "pkg2-1.0.oci.tar"); err != nil {
+		t.Fatalf("helper dist: %v\n%s", err, out)
+	}
+	for name, want := range map[string]string{"pkg-1.0.tar.zst": "one", "pkg2-1.0.oci.tar": "two"} {
+		got, err := os.ReadFile(filepath.Join(dir, "dist", name))
+		if err != nil || string(got) != want {
+			t.Fatalf("dist/%s = %q, %v", name, got, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dist", "stale"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run("--dest", "dist", "--export", src1, "pkg-2.0.tar.zst"); err != nil {
+		t.Fatalf("helper dist replace: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dist", "stale")); !os.IsNotExist(err) {
+		t.Fatalf("replace left stale file behind: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dist", "pkg-2.0.tar.zst")); err != nil {
+		t.Fatalf("missing replacement export: %v", err)
+	}
+	if out, err := run("--dest", "dist", "--export", filepath.Join(dir, "missing"), "missing"); err == nil {
+		t.Fatalf("dist missing source succeeded:\n%s", out)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "dist", "pkg-2.0.tar.zst"))
+	if err != nil || string(got) != "one" {
+		t.Fatalf("failed dist damaged existing output: %q, %v", got, err)
+	}
+	if out, err := run("--dest", "dist", "--export", src1, "same", "--export", src2, "same"); err == nil || !strings.Contains(out, "duplicate export filename") {
+		t.Fatalf("duplicate dist export error = %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dist.tmp")); !os.IsNotExist(err) {
+		t.Fatalf("failed dist left temp directory behind: %v", err)
+	}
+}
+
+func TestGeneratedMakefileDistTargetRunsWithoutKlepkgOrPodman(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make is not installed")
+	}
+	plan := testPlan(t)
+	root := t.TempDir()
+	makefile := filepath.Join(root, ".klepkg", "generated", "Makefile")
+	if err := Generate(plan, makefile); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"out/linux-amd64/debian-amd64/base/lib/lib.txt":    "lib\n",
+		"out/linux-amd64/debian-amd64/base/src/src.tar.gz": "src\n",
+		"out/linux-amd64/debian-amd64/app/bin/bin.txt":     "bin\n",
+	}
+	for rel, content := range files {
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stampTime := time.Now().Add(time.Hour)
+	for _, node := range plan.Nodes {
+		stamp := filepath.Join(root, "build", "linux-amd64", "debian-amd64", node.LocalName, ".stamp")
+		if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(stamp, []byte("ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(stamp, stampTime, stampTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("make", "-f", ".klepkg/generated/Makefile", "dist")
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("make dist: %v\n%s", err, out)
+	}
+	for name, want := range map[string]string{"lib.txt": "lib\n", "src.tar.gz": "src\n", "bin.txt": "bin\n"} {
+		got, err := os.ReadFile(filepath.Join(root, "dist", name))
+		if err != nil || string(got) != want {
+			t.Fatalf("dist/%s = %q, %v", name, got, err)
+		}
+	}
+	cmd = exec.Command("make", "-f", ".klepkg/generated/Makefile", "dist", "TARGET=linux/arm64")
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "unknown target") {
+		t.Fatalf("unknown target dist: %v\n%s", err, out)
 	}
 }

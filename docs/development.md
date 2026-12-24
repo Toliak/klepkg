@@ -48,13 +48,13 @@ and dependency context aliases, explicit Containerfile selection, artifact-only
 exports, package-built base images, composed child bundle imports with inherited
 configuration and overrides, mixed build-environment selection, cross-environment
 dependencies, secret bind-mount builds with cache-aware secret rotation, image
-output secret warnings, all-packages/TARGET=all builds, no-op rebuilds,
-target-specific rebuilds, and failed build cleanup.
+output secret warnings, all-packages/TARGET=all builds, flat dist exports,
+no-op rebuilds, target-specific rebuilds, and failed build cleanup.
 
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
 environment-supplied `KLEPKG_FILE` re-copying without checksum verification,
-ignoring committed `KLEPKG_FILE`, dispatch, and `bundle:build`/`bundle:clean`
-without requiring Podman; the real-binary wrapper smoke test follows the same
+ignoring committed `KLEPKG_FILE`, dispatch, and
+`bundle:build`/`bundle:dist`/`bundle:clean` without requiring Podman; the real-binary wrapper smoke test follows the same
 `KLEPKG_E2E=1` gating. The end-to-end fixture is skipped unless `KLEPKG_E2E=1`
 is set, and fails fast when `KLEPKG_BIN` or a required host tool is missing.
 

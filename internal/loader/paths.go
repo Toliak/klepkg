@@ -234,6 +234,18 @@ var reservedOutputVariables = map[string]bool{
 	"KLEPKG_ARTIFACT_VARIANT":  true,
 }
 
+var reservedExportVariables = map[string]bool{
+	"KLEPKG_BUILD_PLATFORM":    true,
+	"KLEPKG_BUILD_OS":          true,
+	"KLEPKG_BUILD_ARCH":        true,
+	"KLEPKG_BUILD_VARIANT":     true,
+	"KLEPKG_ARTIFACT_PLATFORM": true,
+	"KLEPKG_ARTIFACT_OS":       true,
+	"KLEPKG_ARTIFACT_ARCH":     true,
+	"KLEPKG_ARTIFACT_VARIANT":  true,
+	"KLEPKG_PACKAGE_VERSION":   true,
+}
+
 func substituteOutputTemplate(value string) (string, error) {
 	return expandTokens(value, func(name string) (string, error) {
 		if !reservedOutputVariables[name] {
@@ -259,8 +271,22 @@ func validateFilenameTemplate(name string) error {
 	return validateFilename(substituted)
 }
 
+func validateExportFilenameTemplate(name string) error {
+	substituted, err := expandTokens(name, func(name string) (string, error) {
+		if !reservedExportVariables[name] {
+			return "", fmt.Errorf("unsupported variable reference %q; only KLEPKG_PACKAGE_VERSION and reserved KLEPKG_BUILD_* and KLEPKG_ARTIFACT_* variables are allowed", name)
+		}
+		return "x", nil
+	})
+	if err != nil {
+		return err
+	}
+	return validateFilename(substituted)
+}
+
 // ExpandOutputs resolves reserved platform placeholders in a package's declared
 // outputs for one build node and validates the resulting paths and filenames.
+// Export filenames may additionally reference KLEPKG_PACKAGE_VERSION.
 func ExpandOutputs(outputs map[string]model.Output, values map[string]string) (map[string]model.Output, error) {
 	names := make([]string, 0, len(outputs))
 	for name := range outputs {
@@ -280,9 +306,31 @@ func ExpandOutputs(outputs map[string]model.Output, values map[string]string) (m
 			return v, nil
 		})
 	}
+	resolveExport := func(value string) (string, error) {
+		return expandTokens(value, func(name string) (string, error) {
+			if !reservedExportVariables[name] {
+				return "", fmt.Errorf("unsupported variable reference %q", name)
+			}
+			v, ok := values[name]
+			if !ok {
+				return "", fmt.Errorf("missing value for %q", name)
+			}
+			return v, nil
+		})
+	}
 	for _, name := range names {
 		out := outputs[name]
 		if out.Mode == model.OutputModeImage {
+			if out.ExportFilename != "" {
+				exportName, err := resolveExport(out.ExportFilename)
+				if err != nil {
+					return nil, fmt.Errorf("output %q: export_filename: %w", name, err)
+				}
+				if err := validateFilename(exportName); err != nil {
+					return nil, fmt.Errorf("output %q: export_filename: %w", name, err)
+				}
+				out.ExportFilename = exportName
+			}
 			result[name] = out
 			continue
 		}
@@ -313,6 +361,16 @@ func ExpandOutputs(outputs map[string]model.Output, values map[string]string) (m
 		}
 		if err := validateFilename(filename); err != nil {
 			return nil, fmt.Errorf("output %q: %w", name, err)
+		}
+		if out.ExportFilename != "" {
+			exportName, err := resolveExport(out.ExportFilename)
+			if err != nil {
+				return nil, fmt.Errorf("output %q: export_filename: %w", name, err)
+			}
+			if err := validateFilename(exportName); err != nil {
+				return nil, fmt.Errorf("output %q: export_filename: %w", name, err)
+			}
+			out.ExportFilename = exportName
 		}
 		out.Path = expandedPath
 		out.Filename = filename
@@ -347,6 +405,11 @@ func validateOutputs(infoPath string, outputs map[string]model.Output, outputTyp
 			if out.Path != "" || out.Filename != "" {
 				return nil, fmt.Errorf("%s: output %q: image outputs must not set path or filename", infoPath, name)
 			}
+			if out.ExportFilename != "" {
+				if err := validateExportFilenameTemplate(out.ExportFilename); err != nil {
+					return nil, fmt.Errorf("%s: output %q: export_filename: %w", infoPath, name, err)
+				}
+			}
 			out.Mode = mode
 			out.Implicit = false
 			result[name] = out
@@ -367,6 +430,11 @@ func validateOutputs(infoPath string, outputs map[string]model.Output, outputTyp
 		if out.Filename != "" {
 			if err := validateFilenameTemplate(out.Filename); err != nil {
 				return nil, fmt.Errorf("%s: output %q: %w", infoPath, name, err)
+			}
+		}
+		if out.ExportFilename != "" {
+			if err := validateExportFilenameTemplate(out.ExportFilename); err != nil {
+				return nil, fmt.Errorf("%s: output %q: export_filename: %w", infoPath, name, err)
 			}
 		}
 		out.Mode = mode

@@ -4,9 +4,10 @@ import "strings"
 
 const HelperFileName = "klepkg-build.sh"
 
-func RenderHelper(buildDir, outDir string) []byte {
+func RenderHelper(buildDir, outDir, distDir string) []byte {
 	header := "#!/bin/sh\nset -eu\n\nconfigured_build_dir=" + shellQuote(buildDir) +
-		"\nconfigured_out_dir=" + shellQuote(outDir) + "\n"
+		"\nconfigured_out_dir=" + shellQuote(outDir) +
+		"\nconfigured_dist_dir=" + shellQuote(distDir) + "\n"
 	return []byte(header + strings.TrimPrefix(helperScript, "#!/bin/sh\nset -eu\n"))
 }
 
@@ -15,6 +16,7 @@ set -eu
 
 work=''
 out=''
+dist=''
 tmp=''
 done=''
 art_count=0
@@ -34,6 +36,16 @@ cleanup() {
 				mv "${out}.old" "$out" || true
 			else
 				rm -rf "${out}.old"
+			fi
+		fi
+	fi
+	if [ -n "${dist:-}" ]; then
+		rm -rf "${dist}.tmp"
+		if [ -e "${dist}.old" ]; then
+			if [ ! -e "$dist" ]; then
+				mv "${dist}.old" "$dist" || true
+			else
+				rm -rf "${dist}.old"
 			fi
 		fi
 	fi
@@ -114,7 +126,73 @@ if [ "$command_name" = "clean" ]; then
 	[ "$#" -eq 0 ] || die "clean does not accept arguments"
 	[ -n "$configured_build_dir" ] || die "internal error: missing configured build directory"
 	[ -n "$configured_out_dir" ] || die "internal error: missing configured output directory"
-	rm -rf "$configured_build_dir" "$configured_out_dir"
+	[ -n "$configured_dist_dir" ] || die "internal error: missing configured dist directory"
+	rm -rf "$configured_build_dir" "$configured_out_dir" "$configured_dist_dir"
+	exit 0
+fi
+if [ "$command_name" = "dist" ]; then
+	dist=''
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+		--dest)
+			[ "$#" -ge 2 ] || die "--dest requires a value"
+			[ -z "$dist" ] || die "--dest may only be specified once"
+			dist=$2
+			[ -n "$dist" ] || die "dist destination must not be empty"
+			case "$dist" in
+			.|..|/*|../*|*/../*|*/..|*\\*)
+				die "invalid dist destination: $dist"
+				;;
+			esac
+			if [ -e "${dist}.old" ]; then
+				die "stale dist backup exists: ${dist}.old"
+			fi
+			mkdir -p "$(dirname "$dist")"
+			rm -rf "${dist}.tmp"
+			shift 2
+			;;
+		--export)
+			[ "$#" -ge 3 ] || die "--export requires two values"
+			[ -n "$dist" ] || die "--dest must precede --export"
+			export_source=$2
+			export_name=$3
+			shift 3
+			case "$export_name" in
+			''|.|..|*/*|*\\*)
+				die "invalid export filename: $export_name"
+				;;
+			esac
+			[ -f "$export_source" ] || die "missing export artifact: $export_source"
+			if [ ! -d "${dist}.tmp" ]; then
+				rm -rf "${dist}.tmp"
+				mkdir -p "${dist}.tmp"
+			fi
+			[ ! -e "${dist}.tmp/$export_name" ] || die "duplicate export filename: $export_name"
+			cp "$export_source" "${dist}.tmp/$export_name"
+			;;
+		*)
+			die "unknown dist option: $1"
+			;;
+		esac
+	done
+	[ -n "$dist" ] || die "dist requires --dest"
+	if [ ! -d "${dist}.tmp" ]; then
+		rm -rf "${dist}.tmp"
+		mkdir -p "${dist}.tmp"
+	fi
+	rm -rf "${dist}.old"
+	if [ -e "$dist" ]; then
+		mv "$dist" "${dist}.old"
+	fi
+	if ! mv "${dist}.tmp" "$dist"; then
+		rm -rf "$dist"
+		if [ -e "${dist}.old" ]; then
+			mv "${dist}.old" "$dist"
+		fi
+		exit 1
+	fi
+	rm -rf "${dist}.old"
+	dist=''
 	exit 0
 fi
 [ "$command_name" = "build" ] || die "unsupported helper command: $command_name"
@@ -126,6 +204,8 @@ manifest_package=''
 manifest_repository=''
 manifest_source_package=''
 manifest_build_environment=''
+manifest_version=''
+manifest_revision=''
 build_platform=''
 artifact_platform=''
 base_image=''
@@ -174,6 +254,16 @@ while [ "$#" -gt 0 ]; do
 	--manifest-build-environment)
 		[ "$#" -ge 2 ] || die "--manifest-build-environment requires a value"
 		manifest_build_environment=$2
+		shift 2
+		;;
+	--manifest-version)
+		[ "$#" -ge 2 ] || die "--manifest-version requires a value"
+		manifest_version=$2
+		shift 2
+		;;
+	--manifest-revision)
+		[ "$#" -ge 2 ] || die "--manifest-revision requires a value"
+		manifest_revision=$2
 		shift 2
 		;;
 	--build-platform)
@@ -467,6 +557,8 @@ done
 	printf '{\n'
 	printf '  "schema": 1,\n'
 	printf '  "package": "%s",\n' "$manifest_package"
+	printf '  "version": "%s",\n' "$manifest_version"
+	printf '  "revision": "%s",\n' "$manifest_revision"
 	printf '  "target": "%s",\n' "$manifest_target"
 	printf '  "artifact_platform": "%s",\n' "$artifact_platform"
 	printf '  "build_platform": "%s",\n' "$build_platform"

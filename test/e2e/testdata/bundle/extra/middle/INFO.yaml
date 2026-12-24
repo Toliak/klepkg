@@ -11,3 +11,4 @@ outputs:
   note:
     path: /out/extra-note.txt
     mode: raw
+    export_filename: extra-middle-${KLEPKG_PACKAGE_VERSION}-${KLEPKG_ARTIFACT_ARCH}.txt

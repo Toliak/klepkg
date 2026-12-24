@@ -15,3 +15,4 @@ outputs:
   data:
     path: /out/derived.txt
     filename: derived.txt
+    export_filename: derived-app-${KLEPKG_PACKAGE_VERSION}.txt

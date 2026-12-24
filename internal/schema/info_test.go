@@ -66,6 +66,15 @@ containerfiles:
 	if err := ValidateInfo("INFO.yaml", []byte(explicit)); err != nil {
 		t.Fatalf("valid explicit INFO rejected: %v", err)
 	}
+	versionRef := strings.Replace(validInfo(), `version: "1.0.0"`, `version: ${VERSION}`, 1)
+	versionRef = strings.Replace(versionRef, "    path: /out/data", "    path: /out/data\n    export_filename: app-${KLEPKG_PACKAGE_VERSION}.data", 1)
+	if err := ValidateInfo("INFO.yaml", []byte(versionRef)); err != nil {
+		t.Fatalf("valid INFO with version reference and export_filename rejected: %v", err)
+	}
+	imageExport := strings.Replace(image, "    mode: image", "    mode: image\n    export_filename: base-${KLEPKG_PACKAGE_VERSION}.oci.tar", 1)
+	if err := ValidateInfo("INFO.yaml", []byte(imageExport)); err != nil {
+		t.Fatalf("valid image INFO with export_filename rejected: %v", err)
+	}
 }
 
 func TestValidateInfoRejectsInvalidConfiguration(t *testing.T) {

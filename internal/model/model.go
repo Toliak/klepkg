@@ -25,6 +25,7 @@ type Bundle struct {
 type BundlePaths struct {
 	Build string `yaml:"build"`
 	Out   string `yaml:"out"`
+	Dist  string `yaml:"dist"`
 }
 
 type BundleRef struct {
@@ -140,10 +141,11 @@ type ContainerfileSelector struct {
 }
 
 type Output struct {
-	Path     string `yaml:"path"`
-	Mode     string `yaml:"mode"`
-	Filename string `yaml:"filename"`
-	Implicit bool   `yaml:"-"`
+	Path           string `yaml:"path"`
+	Mode           string `yaml:"mode"`
+	Filename       string `yaml:"filename"`
+	ExportFilename string `yaml:"export_filename"`
+	Implicit       bool   `yaml:"-"`
 }
 
 type BuildDependency struct {
@@ -173,6 +175,7 @@ type Plan struct {
 	DefaultTarget string
 	BuildDir      string
 	OutDir        string
+	DistDir       string
 	Nodes         map[string]*Node
 	Order         []string
 	PrereqFiles   []string

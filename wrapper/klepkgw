@@ -27,7 +27,8 @@ usage() {
     '  klepkg:<command>              Run klepkg; the tool is acquired lazily' \
     '  bundle:build [PACKAGE=<name>] [TARGET=<name>] [BUILD_ENVIRONMENT=<name>]' \
     '                                Build selected package(s) through .klepkg/generated/Makefile' \
-    '  bundle:clean                  Remove configured build/out and generated outputs' \
+    '  bundle:dist [TARGET=<name>]    Export selected target artifacts into the flat dist directory' \
+    '  bundle:clean                  Remove configured build/out/dist and generated outputs' \
     '  help                          Show this help'
 }
 
@@ -123,12 +124,18 @@ case $command in
     cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
     exec make -f .klepkg/generated/Makefile build "$@"
     ;;
+  bundle:dist)
+    [ -f "$state_dir/generated/Makefile" ] || die ".klepkg/generated/Makefile is missing; run './klepkgw klepkg:generate' first"
+    command -v make >/dev/null 2>&1 || die "make is required for bundle:dist"
+    cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
+    exec make -f .klepkg/generated/Makefile dist "$@"
+    ;;
   bundle:clean)
     cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
     if [ -f "$state_dir/generated/klepkg-build.sh" ]; then
       sh "$state_dir/generated/klepkg-build.sh" clean
     else
-      printf '%s\n' "klepkgw: configured build/out directories cannot be discovered without .klepkg/generated/klepkg-build.sh; removing generated files only" >&2
+      printf '%s\n' "klepkgw: configured build/out/dist directories cannot be discovered without .klepkg/generated/klepkg-build.sh; removing generated files only" >&2
     fi
     rm -rf "$state_dir/generated"
     ;;

@@ -47,6 +47,9 @@ args:
 Choosing a choice name resolves to its `value`; custom strings are accepted
 when `allow_custom` is true (the default). Enums remain strict literal lists.
 Package defaults may reference other ARGs in the same package with `${NAME}`.
+`INFO.yaml` `version` may also reference a same-package ARG (`version:
+${VERSION}`), so a configured or default version value drives both the build
+ARG and resolved package metadata; `revision` remains literal in `INFO.yaml`.
 
 ## Bundle values and wiring
 

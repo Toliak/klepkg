@@ -14,6 +14,7 @@ const (
 
 	DefaultBuildDir = "build"
 	DefaultOutDir   = "out"
+	DefaultDistDir  = "dist"
 )
 
 // ToolDir returns the ignored directory that holds the downloaded tool.

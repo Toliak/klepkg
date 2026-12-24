@@ -11,3 +11,4 @@ outputs:
   data:
     path: /out/composed.txt
     filename: composed.txt
+    export_filename: composed-app-${KLEPKG_PACKAGE_VERSION}.txt

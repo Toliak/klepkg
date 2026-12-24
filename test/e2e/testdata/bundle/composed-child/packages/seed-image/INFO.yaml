@@ -6,6 +6,7 @@ output_type: image
 outputs:
   image:
     mode: image
+    export_filename: seed-image-${KLEPKG_PACKAGE_VERSION}.oci.tar
 containerfiles:
   - file: Containerfile
     family: alpine

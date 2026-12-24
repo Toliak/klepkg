@@ -18,6 +18,7 @@ type artifactSpec struct {
 	Mode         string
 	Path         string
 	Filename     string
+	ExportName   string
 	PublishedRel string
 	ImageTag     string
 	JSONPrefix   string
@@ -47,6 +48,11 @@ type secretSpec struct {
 	Present  bool
 }
 
+type exportSpec struct {
+	Source string
+	Name   string
+}
+
 type nodeData struct {
 	Node             *model.Node
 	Work             string
@@ -59,6 +65,7 @@ type nodeData struct {
 	ImageTag         string
 	Prereqs          []string
 	Artifacts        []artifactSpec
+	Exports          []exportSpec
 	Secrets          []secretSpec
 	Deps             []depSpec
 	Contexts         []contextSpec
@@ -95,12 +102,16 @@ func normalizePlanPaths(plan *model.Plan) error {
 	if plan.OutDir == "" {
 		plan.OutDir = "out"
 	}
+	if plan.DistDir == "" {
+		plan.DistDir = "dist"
+	}
 	for _, item := range []struct {
 		field string
 		value *string
 	}{
 		{"build directory", &plan.BuildDir},
 		{"output directory", &plan.OutDir},
+		{"distribution directory", &plan.DistDir},
 	} {
 		value := *item.value
 		if value == "" {
@@ -131,6 +142,9 @@ func Render(plan *model.Plan) ([]byte, error) {
 	}
 	nodes, err := prepareNodes(plan)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateExportNames(nodes); err != nil {
 		return nil, err
 	}
 
@@ -262,6 +276,12 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 		return nil, err
 	}
 	nd.Artifacts = artifacts
+	for _, artifact := range artifacts {
+		nd.Exports = append(nd.Exports, exportSpec{
+			Source: path.Join(pub, artifact.PublishedRel),
+			Name:   artifact.ExportName,
+		})
+	}
 	if outputType == model.OutputTypeImage {
 		nd.ImageTag = imageArtifactTag(node.Target, node.BuildEnvironment, node.LocalName, artifacts[0].Name)
 		artifacts[0].ImageTag = nd.ImageTag
@@ -313,6 +333,10 @@ func prepareArtifacts(node *model.Node) ([]artifactSpec, error) {
 				return nil, fmt.Errorf("generate: node %q: image output type requires exactly one image output without path or filename", node.ID)
 			}
 			spec.PublishedRel = name + ".oci.tar"
+			spec.ExportName = out.ExportFilename
+			if spec.ExportName == "" {
+				spec.ExportName = spec.PublishedRel
+			}
 		} else {
 			if mode != model.OutputModeRaw {
 				return nil, fmt.Errorf("generate: node %q output %q: unsupported mode %q", node.ID, name, mode)
@@ -327,6 +351,13 @@ func prepareArtifacts(node *model.Node) ([]artifactSpec, error) {
 				return nil, fmt.Errorf("generate: node %q output %q: %w", node.ID, name, err)
 			}
 			spec.PublishedRel = path.Join(name, spec.Filename)
+			spec.ExportName = out.ExportFilename
+			if spec.ExportName == "" {
+				spec.ExportName = spec.Filename
+			}
+		}
+		if err := validateComponent("export filename", spec.ExportName); err != nil {
+			return nil, fmt.Errorf("generate: node %q output %q: %w", node.ID, name, err)
 		}
 		spec.JSONPrefix = artifactManifestPrefix(spec)
 		result = append(result, spec)
@@ -487,6 +518,32 @@ func prepareDeps(plan *model.Plan, node *model.Node, work string) ([]depSpec, []
 	return result, contexts, stamps, nil
 }
 
+func validateExportNames(nodes []*nodeData) error {
+	type exportOwner struct {
+		key    string
+		nodeID string
+	}
+	seen := map[string]exportOwner{}
+	for _, nd := range nodes {
+		key := nd.Node.Target + "\x00" + nd.Node.LocalName
+		nodeNames := map[string]bool{}
+		for _, export := range nd.Exports {
+			if nodeNames[export.Name] {
+				return fmt.Errorf("generate: duplicate export filename %q from node %q", export.Name, nd.Node.ID)
+			}
+			nodeNames[export.Name] = true
+			if prev, ok := seen[export.Name]; ok {
+				if prev.key != key {
+					return fmt.Errorf("generate: duplicate export filename %q from nodes %q and %q", export.Name, prev.nodeID, nd.Node.ID)
+				}
+				continue
+			}
+			seen[export.Name] = exportOwner{key: key, nodeID: nd.Node.ID}
+		}
+	}
+	return nil
+}
+
 func orderedNodes(plan *model.Plan) []*model.Node {
 	seen := map[string]bool{}
 	result := make([]*model.Node, 0, len(plan.Nodes))
@@ -536,6 +593,14 @@ func walkFiles(root string) ([]string, error) {
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+func distFlagsValue(exports []exportSpec) string {
+	parts := make([]string, 0, len(exports)*3)
+	for _, export := range exports {
+		parts = append(parts, "--export", makeRecipeQuote(export.Source), makeRecipeQuote(export.Name))
+	}
+	return strings.Join(parts, " ")
 }
 
 func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
@@ -601,6 +666,7 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 		env := nd.Node.BuildEnvironment
 		local := nd.Node.LocalName
 		b.WriteString("STAMP__" + escapeMake(env) + "__" + escapeMake(slug) + "__" + escapeMake(local) + " := " + escapeMake(nd.Stamp) + "\n")
+		b.WriteString("DIST_FLAGS__" + escapeMake(env) + "__" + escapeMake(slug) + "__" + escapeMake(local) + " := " + distFlagsValue(nd.Exports) + "\n")
 	}
 
 	keys := make([]nodeKey, 0, len(candidates))
@@ -616,7 +682,9 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 
 	targetNodeVars := map[string][]string{}
 	packageNodeVars := map[string][]string{}
+	targetDistVars := map[string][]string{}
 	allNodeVars := make([]string, 0, len(keys))
+	allDistVars := make([]string, 0, len(keys))
 	for _, key := range keys {
 		slug := key.slug
 		local := key.local
@@ -634,10 +702,14 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 		}
 		b.WriteString(" || printf ENVIRONMENT_SELECTION_ERROR)\n")
 		b.WriteString("NODE__" + escapeMake(slug) + "__" + escapeMake(local) + " = $(STAMP__$(ENV__" + escapeMake(slug) + "__" + escapeMake(local) + ")" + baseName + ")\n")
+		b.WriteString("DIST_FLAGS__" + escapeMake(slug) + "__" + escapeMake(local) + " = $(DIST_FLAGS__$(ENV__" + escapeMake(slug) + "__" + escapeMake(local) + ")__" + escapeMake(slug) + "__" + escapeMake(local) + ")\n")
 		nodeVar := "NODE__" + escapeMake(slug) + "__" + escapeMake(local)
+		distVar := "DIST_FLAGS__" + escapeMake(slug) + "__" + escapeMake(local)
 		targetNodeVars[slug] = append(targetNodeVars[slug], nodeVar)
 		packageNodeVars[local] = append(packageNodeVars[local], nodeVar)
+		targetDistVars[slug] = append(targetDistVars[slug], distVar)
 		allNodeVars = append(allNodeVars, nodeVar)
+		allDistVars = append(allDistVars, distVar)
 	}
 	b.WriteString("\n")
 	b.WriteString("ALL_NODE_VARS := " + strings.Join(allNodeVars, " ") + "\n")
@@ -657,13 +729,21 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	for _, local := range locals {
 		b.WriteString("PACKAGE_NODE_VARS__" + escapeMake(local) + " := " + strings.Join(packageNodeVars[local], " ") + "\n")
 	}
+	b.WriteString("ALL_DIST_VARS := " + strings.Join(allDistVars, " ") + "\n")
+	for _, slug := range targetSlugs {
+		b.WriteString("TARGET_DIST_VARS__" + escapeMake(slug) + " := " + strings.Join(targetDistVars[slug], " ") + "\n")
+	}
+	b.WriteString("ALL_DIST_FLAGS = $(foreach v,$(ALL_DIST_VARS),$($(v)))\n")
+	for _, slug := range targetSlugs {
+		b.WriteString("TARGET_DIST_FLAGS__" + escapeMake(slug) + " = $(foreach v,$(TARGET_DIST_VARS__" + escapeMake(slug) + "),$($(v)))\n")
+	}
 	b.WriteString("ALL_SELECTED_STAMPS = $(foreach v,$(ALL_NODE_VARS),$($(v)))\n")
 	b.WriteString("TARGET_SELECTED_STAMPS = $(foreach v,$(TARGET_NODE_VARS__$(TARGET_SLUG)),$($(v)))\n")
 	b.WriteString("PACKAGE_SELECTED_STAMPS = $(foreach v,$(PACKAGE_NODE_VARS__$(PACKAGE)),$($(v)))\n")
 	b.WriteString("NODE_SELECTED_STAMP = $(NODE__$(TARGET_SLUG)__$(PACKAGE))\n")
 	b.WriteString("\n")
 	b.WriteString(".SECONDEXPANSION:\n")
-	b.WriteString(".PHONY: all build check-env __klepkg-environment-error\n")
+	b.WriteString(".PHONY: all build dist check-env __klepkg-environment-error\n")
 	b.WriteString("all: check-env $$(ALL_SELECTED_STAMPS)\n")
 	b.WriteString("check-env:\n")
 	b.WriteString("\t@if [ -n \"$(BUILD_ENVIRONMENT)\" ]; then case \" $(KNOWN_BUILD_ENVIRONMENTS) \" in *\" $(BUILD_ENVIRONMENT) \"*) ;; *) echo \"unknown build environment: $(BUILD_ENVIRONMENT)\" >&2; exit 2;; esac; fi\n")
@@ -677,6 +757,13 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString("\telif [ \"$(TARGET)\" != all ]; then \\\n")
 	b.WriteString("\t  test -n \"$(TARGET_NODE_VARS__$(TARGET_SLUG))\" || { echo \"unknown target: $(TARGET)\" >&2; exit 2; }; \\\n")
 	b.WriteString("\tfi\n")
+	b.WriteString("dist: $$(if $$(filter all,$$(TARGET)),$$(ALL_SELECTED_STAMPS),$$(TARGET_SELECTED_STAMPS))\n")
+	b.WriteString("\t@if [ \"$(TARGET)\" != all ]; then \\\n")
+	b.WriteString("\t  test -n \"$(TARGET_NODE_VARS__$(TARGET_SLUG))\" || { echo \"unknown target: $(TARGET)\" >&2; exit 2; }; \\\n")
+	b.WriteString("\tfi\n")
+	b.WriteString("\t@sh '$(KLEPKG_HELPER)' dist")
+	writeRecipeArg(b, "--dest", plan.DistDir)
+	b.WriteString(" $(if $(filter all,$(TARGET)),$(ALL_DIST_FLAGS),$(TARGET_DIST_FLAGS__$(TARGET_SLUG)))\n")
 	b.WriteString("__klepkg-environment-error:\n")
 	b.WriteString("\t@exit 2\n")
 }
@@ -707,6 +794,8 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 	writeRecipeArg(b, "--manifest-repository", nd.Node.Repository)
 	writeRecipeArg(b, "--manifest-source-package", nd.Node.Package)
 	writeRecipeArg(b, "--manifest-build-environment", nd.Node.BuildEnvironment)
+	writeRecipeArg(b, "--manifest-version", nd.Node.PackageVersion)
+	writeRecipeArg(b, "--manifest-revision", nd.Node.PackageRevision)
 	writeRecipeArg(b, "--build-platform", nd.Node.BuildPlatform)
 	writeRecipeArg(b, "--artifact-platform", nd.Node.Target)
 	if nd.BaseImageArchive != "" {

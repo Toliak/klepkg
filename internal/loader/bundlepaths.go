@@ -18,12 +18,16 @@ func applyBundlePathDefaults(paths *model.BundlePaths) {
 	if paths.Out == "" {
 		paths.Out = layout.DefaultOutDir
 	}
+	if paths.Dist == "" {
+		paths.Dist = layout.DefaultDistDir
+	}
 }
 
 func validateBundlePaths(root string, cfg *model.Bundle, bundlePath string) error {
 	applyBundlePathDefaults(&cfg.Paths)
 	build := cfg.Paths.Build
 	out := cfg.Paths.Out
+	dist := cfg.Paths.Dist
 
 	for _, field := range []struct {
 		name  string
@@ -31,14 +35,27 @@ func validateBundlePaths(root string, cfg *model.Bundle, bundlePath string) erro
 	}{
 		{"paths.build", build},
 		{"paths.out", out},
+		{"paths.dist", dist},
 	} {
 		if err := validateBundlePathValue(root, bundlePath, field.name, field.value); err != nil {
 			return err
 		}
 	}
 
-	if pathsOverlap(build, out) {
-		return fmt.Errorf("%s: paths.build %q and paths.out %q must be distinct and non-overlapping", bundlePath, build, out)
+	pathValues := []struct {
+		name  string
+		value string
+	}{
+		{"paths.build", build},
+		{"paths.out", out},
+		{"paths.dist", dist},
+	}
+	for i := 0; i < len(pathValues); i++ {
+		for j := i + 1; j < len(pathValues); j++ {
+			if pathsOverlap(pathValues[i].value, pathValues[j].value) {
+				return fmt.Errorf("%s: %s %q and %s %q must be distinct and non-overlapping", bundlePath, pathValues[i].name, pathValues[i].value, pathValues[j].name, pathValues[j].value)
+			}
+		}
 	}
 
 	reserved := []string{
@@ -57,6 +74,7 @@ func validateBundlePaths(root string, cfg *model.Bundle, bundlePath string) erro
 	}{
 		{"paths.build", build},
 		{"paths.out", out},
+		{"paths.dist", dist},
 	} {
 		for _, name := range reserved {
 			if pathConflictsWith(field.value, name) {
@@ -72,6 +90,7 @@ func validateBundlePaths(root string, cfg *model.Bundle, bundlePath string) erro
 	}{
 		{"paths.build", build},
 		{"paths.out", out},
+		{"paths.dist", dist},
 	} {
 		for _, input := range inputs {
 			if pathsOverlap(field.value, input) {

@@ -3,6 +3,7 @@ package resolve
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/toliak/klepkg/internal/model"
 	"github.com/toliak/klepkg/internal/optional"
 )
+
+var metadataTokenRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 
 type resolver struct {
 	bundle *loader.Bundle
@@ -23,6 +26,7 @@ type resolver struct {
 	args        map[packageRef]*model.ArgFile
 	dirs        map[packageRef]string
 	config      *loader.ResolvedConfiguration
+	versions    map[packageRef]string
 	allowedEnvs map[packageRef]map[string]bool
 }
 
@@ -49,6 +53,9 @@ func (r *resolver) build() (*model.Plan, error) {
 		return nil, err
 	}
 	if err := r.loadConfiguration(); err != nil {
+		return nil, err
+	}
+	if err := r.resolvePackageVersions(); err != nil {
 		return nil, err
 	}
 	envs, envOrder, err := r.validateBuildEnvironments()
@@ -87,10 +94,15 @@ func (r *resolver) build() (*model.Plan, error) {
 	if outDir == "" {
 		outDir = layout.DefaultOutDir
 	}
+	distDir := r.bundle.Config.Paths.Dist
+	if distDir == "" {
+		distDir = layout.DefaultDistDir
+	}
 	return &model.Plan{
 		DefaultTarget: r.bundle.Config.DefaultTarget,
 		BuildDir:      buildDir,
 		OutDir:        outDir,
+		DistDir:       distDir,
 		Nodes:         nodes,
 		Order:         order,
 		PrereqFiles:   append([]string(nil), r.bundle.Composition.SourceFiles...),
@@ -192,6 +204,29 @@ func (r *resolver) loadConfiguration() error {
 		return err
 	}
 	r.config = rc
+	return nil
+}
+
+func (r *resolver) resolvePackageVersions() error {
+	r.versions = make(map[packageRef]string, len(r.packageRefs))
+	for _, ref := range r.packageRefs {
+		info := r.infos[ref]
+		infoPath := filepath.Join(r.dirs[ref], "INFO.yaml")
+		version, err := r.config.ExpandPackage(r.localNames[ref], info.Version)
+		if err != nil {
+			return fmt.Errorf("%s: package %q version: %w", infoPath, ref.String(), err)
+		}
+		if strings.TrimSpace(version) == "" {
+			return fmt.Errorf("%s: package %q version resolves to an empty value", infoPath, ref.String())
+		}
+		if !metadataTokenRE.MatchString(version) {
+			return fmt.Errorf("%s: package %q version %q contains unsupported characters", infoPath, ref.String(), version)
+		}
+		if info.Revision != "" && !metadataTokenRE.MatchString(info.Revision) {
+			return fmt.Errorf("%s: package %q revision %q contains unsupported characters", infoPath, ref.String(), info.Revision)
+		}
+		r.versions[ref] = version
+	}
 	return nil
 }
 
@@ -465,7 +500,12 @@ func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, 
 				args["KLEPKG_ARTIFACT_ARCH"] = artifactPlatform.Arch
 				args["KLEPKG_ARTIFACT_VARIANT"] = artifactPlatform.Variant
 
-				outputs, err := loader.ExpandOutputs(info.Outputs, args)
+				outputValues := make(map[string]string, len(args)+1)
+				for key, value := range args {
+					outputValues[key] = value
+				}
+				outputValues["KLEPKG_PACKAGE_VERSION"] = r.versions[ref]
+				outputs, err := loader.ExpandOutputs(info.Outputs, outputValues)
 				if err != nil {
 					return nil, fmt.Errorf("%s: package %q target %q build environment %q: %w", bundlePath, ref.String(), target, envName, err)
 				}
@@ -475,7 +515,7 @@ func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, 
 					Repository:       ref.Repository,
 					Package:          ref.Package,
 					LocalName:        r.localNames[ref],
-					PackageVersion:   info.Version,
+					PackageVersion:   r.versions[ref],
 					PackageRevision:  info.Revision,
 					PackageDir:       r.dirs[ref],
 					Target:           target,

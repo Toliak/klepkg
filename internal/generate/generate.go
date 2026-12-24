@@ -16,7 +16,7 @@ func Generate(plan *model.Plan, path string) error {
 	if err != nil {
 		return err
 	}
-	helper := RenderHelper(plan.BuildDir, plan.OutDir)
+	helper := RenderHelper(plan.BuildDir, plan.OutDir, plan.DistDir)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("generate: create %s: %w", dir, err)

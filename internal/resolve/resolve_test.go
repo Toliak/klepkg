@@ -1468,17 +1468,189 @@ containerfiles:
 	}
 }
 
-func TestPlanUsesConfiguredBuildAndOutPaths(t *testing.T) {
+func TestPlanUsesConfiguredPaths(t *testing.T) {
 	root := defaultBundle(t)
 	body := strings.Replace(minimalBundleForResolve,
 		"default_target: linux/amd64\n",
-		"default_target: linux/amd64\npaths:\n  build: work/build\n  out: artifacts\n", 1)
+		"default_target: linux/amd64\npaths:\n  build: work/build\n  out: artifacts\n  dist: release\n", 1)
 	patchBundle(t, root, body)
 	plan, err := LoadPlan(root)
 	if err != nil {
 		t.Fatalf("LoadPlan: %v", err)
 	}
-	if plan.BuildDir != "work/build" || plan.OutDir != "artifacts" {
-		t.Fatalf("plan paths = %q/%q", plan.BuildDir, plan.OutDir)
+	if plan.BuildDir != "work/build" || plan.OutDir != "artifacts" || plan.DistDir != "release" {
+		t.Fatalf("plan paths = %q/%q/%q", plan.BuildDir, plan.OutDir, plan.DistDir)
+	}
+}
+
+func TestPackageVersionAndExportFilenameResolveFromArg(t *testing.T) {
+	root := defaultBundle(t)
+	writeFile(t, root, "packages/app/ARG.yaml", `schema: 1
+args:
+  VERSION:
+    default: v1.0.0
+`)
+	writeFile(t, root, "packages/app/INFO.yaml", `schema: 1
+name: app
+version: ${VERSION}
+revision: "7"
+outputs:
+  data:
+    path: /out/data.txt
+    filename: data.txt
+    export_filename: app-${KLEPKG_PACKAGE_VERSION}-${KLEPKG_ARTIFACT_ARCH}.txt
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	writeFile(t, root, "bundle-config.yaml", `schema: 1
+values:
+  app/VERSION: v2.0.0
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := plan.Nodes[model.NodeID("local", "app", "linux/amd64", "debian-amd64")]
+	if node == nil {
+		t.Fatal("missing app node")
+	}
+	if node.PackageVersion != "v2.0.0" || node.PackageRevision != "7" {
+		t.Fatalf("package version/revision = %q/%q", node.PackageVersion, node.PackageRevision)
+	}
+	if got := node.Outputs["data"]; got.Filename != "data.txt" || got.ExportFilename != "app-v2.0.0-amd64.txt" {
+		t.Fatalf("expanded output = %#v", got)
+	}
+	if node.Args["VERSION"] != "v2.0.0" {
+		t.Fatalf("build arg VERSION = %q", node.Args["VERSION"])
+	}
+	if plan.DistDir != "dist" {
+		t.Fatalf("dist dir = %q", plan.DistDir)
+	}
+}
+
+func TestPackageVersionResolutionErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		arg    string
+		info   string
+		config string
+		want   string
+	}{
+		{
+			name: "missing arg",
+			info: `schema: 1
+name: app
+version: ${MISSING}
+outputs:
+  data:
+    path: /out/data
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`,
+			want: "version: undefined variable",
+		},
+		{
+			name: "empty arg",
+			arg: `schema: 1
+args:
+  VERSION:
+    default: ""
+`,
+			info: `schema: 1
+name: app
+version: ${VERSION}
+outputs:
+  data:
+    path: /out/data
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`,
+			want: "resolves to an empty value",
+		},
+		{
+			name: "secret arg",
+			arg: `schema: 1
+args:
+  VERSION:
+    type: secret
+`,
+			info: `schema: 1
+name: app
+version: ${VERSION}
+outputs:
+  data:
+    path: /out/data
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`,
+			config: `schema: 1
+values: {}
+`,
+			want: "secret variable",
+		},
+		{
+			name: "qualified reference",
+			info: `schema: 1
+name: app
+version: ${other/VERSION}
+outputs:
+  data:
+    path: /out/data
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`,
+			want: "same package",
+		},
+		{
+			name: "unsafe resolved version",
+			arg: `schema: 1
+args:
+  VERSION:
+    default: "bad/version"
+`,
+			info: `schema: 1
+name: app
+version: ${VERSION}
+outputs:
+  data:
+    path: /out/data
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`,
+			want: "unsupported characters",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := defaultBundle(t)
+			if tc.arg != "" {
+				writeFile(t, root, "packages/app/ARG.yaml", tc.arg)
+			}
+			writeFile(t, root, "packages/app/INFO.yaml", tc.info)
+			if tc.config != "" {
+				writeFile(t, root, "bundle-config.yaml", tc.config)
+			} else if tc.name == "secret arg" {
+				writeFile(t, root, ".klepkg/secrets/app/VERSION", "topsecret")
+			}
+			assertPlanError(t, root, tc.want)
+		})
 	}
 }

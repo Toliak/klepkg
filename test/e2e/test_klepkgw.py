@@ -449,6 +449,33 @@ def test_bundle_build_delegates_without_tool(tmp_path: Path) -> None:
     assert not (bundle / ".klepkg" / "tool").exists()
 
 
+def test_bundle_dist_delegates_without_tool(tmp_path: Path) -> None:
+    bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
+    (bundle / ".klepkg" / "generated").mkdir(parents=True)
+    (bundle / ".klepkg" / "generated" / "Makefile").write_text("all:\n")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "make.log"
+    fake_make = bin_dir / "make"
+    fake_make.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" > "$MAKE_LOG"\n')
+    fake_make.chmod(0o755)
+
+    result = run_wrapper(
+        bundle,
+        "bundle:dist",
+        "TARGET=linux/arm64",
+        env={"PATH": str(bin_dir), "MAKE_LOG": str(log)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        log.read_text().strip()
+        == "-f .klepkg/generated/Makefile dist TARGET=linux/arm64"
+    )
+    assert not (bundle / ".klepkg" / "tool").exists()
+
+
 def test_bundle_build_requires_generated_makefile(tmp_path: Path) -> None:
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
     result = run_wrapper(bundle, "bundle:build", "PACKAGE=pinp")
@@ -506,7 +533,7 @@ def test_bundle_clean_without_generated_warns_and_keeps_custom_dirs(
     result = run_wrapper(bundle, "bundle:clean")
 
     assert result.returncode == 0, result.stderr
-    assert "configured build/out directories cannot be discovered" in result.stderr
+    assert "configured build/out/dist directories cannot be discovered" in result.stderr
     assert not generated.exists()
     assert (bundle / "custom-build").is_dir()
 

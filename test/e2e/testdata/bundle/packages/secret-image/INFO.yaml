@@ -11,3 +11,4 @@ containerfiles:
 outputs:
   image:
     mode: image
+    export_filename: secret-image-${KLEPKG_PACKAGE_VERSION}.oci.tar

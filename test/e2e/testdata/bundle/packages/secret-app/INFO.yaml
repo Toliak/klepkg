@@ -11,3 +11,4 @@ outputs:
   data:
     path: /out/secret-app.txt
     filename: secret-app.txt
+    export_filename: secret-app-${KLEPKG_PACKAGE_VERSION}.txt

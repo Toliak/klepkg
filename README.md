@@ -24,7 +24,7 @@ klepkg --version
 
 A bundle exposes the same workflow through `./klepkgw`, using
 `./klepkgw klepkg:<command>` for tool commands and
-`./klepkgw bundle:build`/`bundle:clean` for build actions. The wrapper lazily
+`./klepkgw bundle:build`/`bundle:dist`/`bundle:clean` for build and export actions. The wrapper lazily
 acquires the pinned `klepkg` binary when needed; `bundle:*` actions never
 download it.
 

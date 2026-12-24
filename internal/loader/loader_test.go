@@ -48,6 +48,29 @@ func TestExpandUndefinedVariable(t *testing.T) {
 	}
 }
 
+func TestExpandPackageResolvesOnlySamePackageNonSecrets(t *testing.T) {
+	defs := []model.Variable{
+		{ID: "app/VERSION", Package: "app", Name: "VERSION", Type: VarTypeString, Default: "v1.0.0", SourcePath: "arg"},
+		{ID: "app/TOKEN", Package: "app", Name: "TOKEN", Type: VarTypeSecret, SourcePath: "arg"},
+	}
+	rc, err := ResolveConfiguration(defs, map[string]string{"app/VERSION": "v2.0.0"}, map[string]string{}, "config", "secrets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := rc.ExpandPackage("app", "${VERSION}")
+	if err != nil || got != "v2.0.0" {
+		t.Fatalf("ExpandPackage = %q, %v", got, err)
+	}
+	if got, err := rc.ExpandPackage("app", "literal"); err != nil || got != "literal" {
+		t.Fatalf("literal ExpandPackage = %q, %v", got, err)
+	}
+	for _, template := range []string{"${MISSING}", "${other/VERSION}", "${TOKEN}"} {
+		if _, err := rc.ExpandPackage("app", template); err == nil {
+			t.Errorf("ExpandPackage(%q) succeeded, want error", template)
+		}
+	}
+}
+
 func TestSelectContainerfileEscape(t *testing.T) {
 	dir := t.TempDir()
 	info := &model.PackageInfo{
@@ -175,6 +198,46 @@ func TestExpandOutputsPlaceholdersAndRejectBadTemplates(t *testing.T) {
 	}
 	if _, err := validateOutputs("INFO.yaml", bad, model.OutputTypeRootfs, "app"); err == nil || !strings.Contains(err.Error(), "clean") {
 		t.Fatalf("expected template path escape error, got %v", err)
+	}
+}
+
+func TestExpandOutputsExportFilenameUsesVersionAndPlatform(t *testing.T) {
+	outputs := map[string]model.Output{
+		"data": {
+			Path:           "/out/file.txt",
+			Mode:           model.OutputModeRaw,
+			Filename:       "file.txt",
+			ExportFilename: "app-${KLEPKG_PACKAGE_VERSION}-${KLEPKG_ARTIFACT_ARCH}.txt",
+		},
+	}
+	expanded, err := ExpandOutputs(outputs, map[string]string{
+		"KLEPKG_PACKAGE_VERSION": "v1.2.3",
+		"KLEPKG_ARTIFACT_ARCH":   "arm64",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := expanded["data"]
+	if got.Filename != "file.txt" || got.ExportFilename != "app-v1.2.3-arm64.txt" {
+		t.Fatalf("expanded output = %#v", got)
+	}
+	versionInFilename := map[string]model.Output{
+		"data": {Path: "/out/file", Mode: model.OutputModeRaw, Filename: "${KLEPKG_PACKAGE_VERSION}"},
+	}
+	if _, err := ExpandOutputs(versionInFilename, map[string]string{"KLEPKG_PACKAGE_VERSION": "v1"}); err == nil {
+		t.Fatal("filename accepted the export-only version placeholder")
+	}
+	bad := map[string]model.Output{
+		"data": {Path: "/out/file", Mode: model.OutputModeRaw, ExportFilename: "../escape-${KLEPKG_PACKAGE_VERSION}"},
+	}
+	if _, err := validateOutputs("INFO.yaml", bad, model.OutputTypeRootfs, "app"); err == nil {
+		t.Fatal("validateOutputs accepted escaping export_filename template")
+	}
+	badImage := map[string]model.Output{
+		"image": {Mode: model.OutputModeImage, ExportFilename: "image-${KLEPKG_PACKAGE_VERSION}.oci.tar"},
+	}
+	if _, err := validateOutputs("INFO.yaml", badImage, model.OutputTypeImage, "app"); err != nil {
+		t.Fatalf("image export_filename rejected: %v", err)
 	}
 }
 
@@ -426,19 +489,19 @@ func TestBundlePathDefaultsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadDeclarative defaults: %v", err)
 	}
-	if b.Config.Paths.Build != "build" || b.Config.Paths.Out != "out" {
-		t.Fatalf("default paths = %+v, want build/out", b.Config.Paths)
+	if b.Config.Paths.Build != "build" || b.Config.Paths.Out != "out" || b.Config.Paths.Dist != "dist" {
+		t.Fatalf("default paths = %+v, want build/out/dist", b.Config.Paths)
 	}
 
 	valid := t.TempDir()
 	writeBundle(t, valid, strings.Replace(minimalBundle,
 		"default_target: linux/amd64\n",
-		"default_target: linux/amd64\npaths:\n  build: work/build\n  out: artifacts\n", 1))
+		"default_target: linux/amd64\npaths:\n  build: work/build\n  out: artifacts\n  dist: release\n", 1))
 	b, err = LoadDeclarative(valid)
 	if err != nil {
 		t.Fatalf("LoadDeclarative custom paths: %v", err)
 	}
-	if b.Config.Paths.Build != "work/build" || b.Config.Paths.Out != "artifacts" {
+	if b.Config.Paths.Build != "work/build" || b.Config.Paths.Out != "artifacts" || b.Config.Paths.Dist != "release" {
 		t.Fatalf("custom paths = %+v", b.Config.Paths)
 	}
 }
@@ -454,6 +517,11 @@ func TestBundlePathValidationRejectsUnsafePaths(t *testing.T) {
 			name:  "overlapping",
 			paths: "  build: work\n  out: work/out\n",
 			want:  "must be distinct and non-overlapping",
+		},
+		{
+			name:  "dist overlaps out",
+			paths: "  build: work\n  out: artifacts\n  dist: artifacts/dist\n",
+			want:  "paths.out",
 		},
 		{
 			name:  "equal",

@@ -22,7 +22,7 @@
     "version": {
       "type": "string",
       "pattern": "\\S",
-      "description": "Package version."
+      "description": "Package version; may reference an ARG in the same package, for example ${VERSION}."
     },
     "revision": {
       "type": "string",
@@ -171,6 +171,10 @@
         "filename": {
           "type": "string",
           "description": "Optional published basename; defaults to the basename of path. Supports reserved ${KLEPKG_BUILD_*} and ${KLEPKG_ARTIFACT_*} placeholders that expand to a valid basename."
+        },
+        "export_filename": {
+          "type": "string",
+          "description": "Optional flat export basename; defaults to filename. Supports ${KLEPKG_PACKAGE_VERSION} and reserved ${KLEPKG_BUILD_*} and ${KLEPKG_ARTIFACT_*} platform placeholders."
         }
       },
       "description": "Single-file rootfs output produced by the Containerfile inside the exported rootfs."
@@ -185,6 +189,10 @@
         "mode": {
           "const": "image",
           "description": "OCI image archive output."
+        },
+        "export_filename": {
+          "type": "string",
+          "description": "Optional flat export basename; defaults to <output>.oci.tar. Supports ${KLEPKG_PACKAGE_VERSION} and reserved ${KLEPKG_BUILD_*} and ${KLEPKG_ARTIFACT_*} platform placeholders."
         }
       }
     },

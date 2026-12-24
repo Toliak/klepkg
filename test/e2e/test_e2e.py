@@ -159,6 +159,9 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert b"--out 'artifacts/linux-amd64/alpine-amd64/base'" in first
     assert b"configured_build_dir='work/build'" in first_helper
     assert b"configured_out_dir='artifacts'" in first_helper
+    assert b"configured_dist_dir='dist'" in first_helper
+    assert b"--manifest-version '1.0.0'" in first
+    assert b"--manifest-revision '1'" in first
     assert b"klepkg_secrets" in first_helper
     assert b"--no-cache" not in first + first_helper
     assert b"--omit-history" not in first + first_helper
@@ -229,6 +232,28 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     ):
         app_file = root / OUT / f"{slug}/alpine-amd64/app/data/app-{arch}.txt"
         assert read_text(app_file) == f"app middle note {label}\n", f"{label} app"
+
+    dist = make(root, "dist")
+    assert dist.returncode == 0, dist.stderr
+    for name, content in {
+        "app-1.0.0-amd64.txt": "app middle note linux/amd64\n",
+        "base-1.0.0-amd64-data.txt": "base\n",
+        "image-base-1.0.0.oci.tar": None,
+        "secret-app-1.0.0.txt": None,
+    }.items():
+        path = root / "dist" / name
+        assert path.is_file(), f"missing dist export {name}"
+        if content is not None:
+            assert read_text(path) == content
+    assert not (root / "dist" / "app-1.0.0-arm64.txt").exists()
+
+    make(root, "dist", "TARGET=all")
+    assert (root / "dist" / "app-1.0.0-amd64.txt").is_file()
+    assert (root / "dist" / "app-1.0.0-arm64.txt").is_file()
+    assert (root / "dist" / "base-1.0.0-arm64-seed.txt").is_file()
+    assert (root / "dist" / "secret-image-1.0.0.oci.tar").is_file()
+    unknown = make(root, "dist", "TARGET=linux/mips64", check=False)
+    assert unknown.returncode != 0 and "unknown target" in unknown.stderr
 
     stamps = stamp_times(root)
     time.sleep(0.05)
@@ -384,4 +409,5 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert clean.returncode == 0, clean.stderr
     assert not (root / BUILD).exists()
     assert not (root / OUT).exists()
+    assert not (root / "dist").exists()
     assert (root / GENERATED / "Makefile").is_file()

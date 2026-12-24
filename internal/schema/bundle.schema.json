@@ -82,6 +82,10 @@
         "out": {
           "$ref": "#/$defs/bundlePath",
           "description": "Bundle-relative published artifact directory; defaults to out."
+        },
+        "dist": {
+          "$ref": "#/$defs/bundlePath",
+          "description": "Bundle-relative flat export directory; defaults to dist."
         }
       }
     },

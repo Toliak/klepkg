@@ -10,6 +10,7 @@ bundle root).
 ./klepkgw klepkg:check
 ./klepkgw klepkg:generate
 ./klepkgw bundle:build [PACKAGE=<name>] [TARGET=<platform>] [BUILD_ENVIRONMENT=<name>]
+./klepkgw bundle:dist [TARGET=<platform>]
 ./klepkgw bundle:clean
 ```
 
@@ -62,12 +63,17 @@ supports SHA-1 and SHA-256 repositories.
    selects the unique allowed host-native build environment from its
    repository/package allowlist; `BUILD_ENVIRONMENT=<name>` overrides it when
    allowed. Mixed environments can build in one invocation.
-6. `./klepkgw bundle:clean` invokes the generated helper to remove the
-   configured `paths.build` and `paths.out` directories, then removes
-   `.klepkg/generated/`. It preserves `.klepkg/tool/`, `.klepkg/secrets/`, and
-   `.klepkg/repos/`. Without the generated helper it removes only generated
-   files and reports that configured build/out directories could not be
-   discovered.
+6. `./klepkgw bundle:dist [TARGET=<platform>]` invokes the generated Makefile
+   `dist` target, which builds the selected target's nodes and atomically
+   replaces `<paths.dist>/` with flat versioned artifacts named by each
+   output's `export_filename`. `TARGET=all` exports all targets; export names
+   must be unique among nodes selected together.
+7. `./klepkgw bundle:clean` invokes the generated helper to remove the
+   configured `paths.build`, `paths.out`, and `paths.dist` directories, then
+   removes `.klepkg/generated/`. It preserves `.klepkg/tool/`,
+   `.klepkg/secrets/`, and `.klepkg/repos/`. Without the generated helper it
+   removes only generated files and reports that configured build/out/dist
+   directories could not be discovered.
 
 `check` and `generate` share one composed loader and resolver. `check` is
 read-only; `generate` validates and renders the same resolved plan. Both are

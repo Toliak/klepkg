@@ -18,3 +18,4 @@ outputs:
   data:
     path: /out/${KLEPKG_ARTIFACT_ARCH}/app.txt
     filename: app-${KLEPKG_ARTIFACT_ARCH}.txt
+    export_filename: app-${KLEPKG_PACKAGE_VERSION}-${KLEPKG_ARTIFACT_ARCH}.txt
