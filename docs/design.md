@@ -290,39 +290,44 @@ The generated Makefile and its generated shell helper should be:
 - suitable for parallel execution with `make -j`;
 - independent of the tool at execution time.
 
-Each build node has a stamp representing successful completion. All declared artifacts are outputs of that node; artifact-level dependencies must not accidentally turn into independent rebuilds of the same package.
+Each build node has a stamp representing a validated, successful result. The stamp records a build key derived from the node's complete declared inputs and the hashes of all published files, including `manifest.json`. All declared artifacts are outputs of that node; artifact-level dependencies must not accidentally turn into independent rebuilds of the same package.
 
 ## 9. Build execution contract
 
-Each build node conceptually performs these steps:
+Generated stamp targets are checks, not unconditional builds. Make maintains the dependency order and invokes every selected node's helper check. Each build node conceptually performs these steps:
 
-1. Create a clean temporary build/export directory.
-2. Use the package's `overlay/` directly as the main Podman build context (or an empty directory when there is no overlay).
-3. Pass each declared dependency package output directory as a named build context (`deps_<dependency-name>`); do not copy or extract it.
-4. Select the explicit Containerfile for `(family, artifact_platform, build_platform)` and pass it with `-f`.
-5. For `rootfs` packages, invoke local `podman build` with the selected environment's base image and build platform, resolved non-secret ARGs (including reserved target/build platform values), named contexts, and `--output type=local,dest=...`; the Containerfile's final stage must be artifact-only.
-6. For `image` packages, build with a deterministic temporary tag, save an OCI archive into the staging area, and remove the temporary tag; the final stage is the image rootfs.
-7. Validate that every declared output exists in the exported root or image archive.
-8. Validate that each declared rootfs output is a regular file and copy it byte-identically to its published path, or publish the image archive. The tool performs no archiving on the host.
-9. Calculate artifact hashes and write a build manifest.
-10. Atomically move completed outputs into their final location and update the stamp.
+1. Compute its build key from package metadata, the selected Containerfile, overlay, resolved arguments, secret content hashes, platforms and environment, dependency identities, and the source build key for a package-built image base.
+2. If the stamp has the same key and every recorded published file still exists with its recorded hash, return successfully without invoking Podman or modifying the stamp.
+3. Otherwise remove the old stamp, create a clean temporary build/export directory, and build.
+4. Use the package's `overlay/` directly as the main Podman build context (or an empty directory when there is no overlay).
+5. Pass each declared dependency package output directory as a named build context (`deps_<dependency-name>`); do not copy or extract it.
+6. Select the explicit Containerfile for `(family, artifact_platform, build_platform)` and pass it with `-f`.
+7. For `rootfs` packages, invoke local `podman build` with the selected environment's base image and build platform, resolved non-secret ARGs (including reserved target/build platform values), named contexts, and `--output type=local,dest=...`; the Containerfile's final stage must be artifact-only.
+8. For `image` packages, build with a deterministic temporary tag, save an OCI archive into the staging area, and remove the temporary tag; the final stage is the image rootfs.
+9. Validate that every declared output exists in the exported root or image archive.
+10. Validate that each declared rootfs output is a regular file and copy it byte-identically to its published path, or publish the image archive. The tool performs no archiving on the host.
+11. Calculate artifact hashes, write a build manifest, and atomically publish the complete output set.
+12. Write a new stamp with the build key and published-file hashes only after publication succeeds.
 
-Temporary directories and atomic publication should prevent a failed build from looking successful. A failed build must not leave a valid-looking stamp or partially published output set. Build filesystem layout, cleanup, manifest emission, and output-copy mechanics live in a generated POSIX shell helper; changing a package or its definitions is still reflected in the generated dependency graph and stamp prerequisites.
+Temporary directories and atomic publication prevent a failed build from looking successful. A failed build must not leave a valid-looking stamp or partially published output set. Build filesystem layout, cleanup, manifest emission, and output-copy mechanics live in a generated POSIX shell helper; changing a package or its definitions is still reflected in the generated dependency graph and stamp prerequisites.
 
 When a node declares secret arguments, the helper stages a temporary `klepkg_secrets` context (mode `0700`, files `0600`) and passes it with `--build-context`. It does not use `--no-cache`; cache correctness comes from Podman's bind-mount source checksums. Missing required secrets fail before Podman runs. Image-output nodes with secrets print an unconditional warning to stderr on every build.
 
 ### Incremental rebuilds
 
-A node should rebuild when its relevant inputs change, including:
+A node rebuilds when its build key changes or a recorded published file is missing or damaged. The key covers:
 
-- package definition or overlay;
-- selected Containerfile;
-- target platform, build environment configuration, or base image;
-- resolved non-secret ARG values and secret files used by the node;
-- dependency artifacts;
-- tool behavior that affects the build contract.
+- package definition or overlay contents;
+- selected Containerfile contents;
+- target platform, build environment configuration, and validated base image reference;
+- resolved non-secret ARG values and secret file hashes (never secret values);
+- selected rootfs dependency artifacts and context contents;
+- the source node's build key for a package-built image base;
+- tool behavior that affects the build-key or build contract.
 
-Independent nodes and independent target branches should remain parallelizable.
+File modification times, generated-file timestamps, OCI archive bytes including creation metadata, and Podman version do not affect the key. Touching a recipe without changing it therefore does not rebuild. Changing a rootfs dependency's recipe without changing its selected artifact bytes does not invalidate consumers. Changing a package-built image base's inputs invalidates image consumers even when the rebuilt image happens to have identical content. The OCI archive digest is recorded for integrity and loading but is not used as dependency identity.
+
+Only inputs declared by the package can be tracked. Recipes that consume mutable external data must pin it by digest or opt out of reuse. Reuse state consists of the stamps and published outputs; `clean` removes all of it. Independent nodes and independent target branches remain parallelizable.
 
 ## 10. Integrity and build metadata
 
@@ -496,7 +501,7 @@ This section is the canonical record for decisions collected from the three repo
 14. **Dependency contexts and artifact-only output.** Package `overlay/` is the main build context (no copy), Containerfiles are passed with `-f`, and dependency package outputs are named build contexts rooted at `<paths.out>/<target-slug>/<build-environment>/<local-package>/` under aliases `deps_<dependency-name>`. Dependents receive published artifact files rather than extracted trees. For `output_type: rootfs` packages final Containerfile stages must be artifact-only; builds use local Podman `--output type=local,dest=...` (remote Podman not supported) and no image tags, `podman create`, or `podman cp`. Image outputs are the explicit exception per §16 item 16. The generated Makefile holds the resolved graph and per-node invocation; a generated POSIX shell helper implements cleanup, export validation, output copying, manifests, and atomic publication. It performs no host archiving.
 
 15. **Bundle and package schemas.** Structural validation for `bundle.yaml`, package `INFO.yaml` and `ARG.yaml`, and `bundle-config.yaml` is driven by embedded draft 2020-12 JSON Schemas; `klepkg schema [bundle|info|arg|bundle-config]` prints those exact bytes. Non-expressible semantic rules remain in the loader/resolver, while all schema-expressible constraints are enforced through the same schema rather than duplicated in Go.
-16. **Package output types, target compatibility, and environment selection.** Package `INFO.yaml` declares `output_type: rootfs` (default) or `image`. Rootfs packages keep the artifact-only `--output type=local` contract and require explicit single-file outputs produced by the Containerfile; output paths/filenames expand reserved target variables per node. Only image packages may omit `outputs`, yielding one implicit artifact named after the package. Image packages have exactly one image output (explicit or implicit), require artifact platform equal to build platform, save an OCI archive, and record tag/hash. A build environment may use `base` to reference a selected package's sole image output built under its `source_environment` with the same build platform. Targets are derived artifact platforms; explicit package `containerfiles` entries define family/artifact/build platform support with tuple-collision validation. Repository and package selections may restrict allowed environments as unordered lists, with package lists replacing repository defaults. The generated build selects environments per package and artifact target for the host platform, allowing mixed-environment builds; explicit `BUILD_ENVIRONMENT` must be allowed. Dependencies prefer the same environment and may resolve in another allowed environment only when the dependency declaration sets `allow_cross_environment: true`, preserving artifact target and build platform. Incompatible package/target/env variants are skipped where unrestricted or rejected when disallowed, incompatible dependencies are errors, and a package realizable by no allowed environment is an error.
+16. **Package output types, target compatibility, and environment selection.** Package `INFO.yaml` declares `output_type: rootfs` (default) or `image`. Rootfs packages keep the artifact-only `--output type=local` contract and require explicit single-file outputs produced by the Containerfile; output paths/filenames expand reserved target variables per node. Only image packages may omit `outputs`, yielding one implicit artifact named after the package. Image packages have exactly one image output (explicit or implicit), require artifact platform equal to build platform, save an OCI archive, and record tag/hash. A build environment may use `base` to reference a selected package's sole image output built under its `source_environment` with the same build platform; consumers use that source node's build key, not the OCI archive digest, as their base identity. Targets are derived artifact platforms; explicit package `containerfiles` entries define family/artifact/build platform support with tuple-collision validation. Repository and package selections may restrict allowed environments as unordered lists, with package lists replacing repository defaults. The generated build selects environments per package and artifact target for the host platform, allowing mixed-environment builds; explicit `BUILD_ENVIRONMENT` must be allowed. Dependencies prefer the same environment and may resolve in another allowed environment only when the dependency declaration sets `allow_cross_environment: true`, preserving artifact target and build platform. Incompatible package/target/env variants are skipped where unrestricted or rejected when disallowed, incompatible dependencies are errors, and a package realizable by no allowed environment is an error.
 
 17. **Bundle composition.** A bundle may compose child bundles via an optional `bundles:` map with explicit `local` (inside the parent root) or `git` sources and explicit package/environment import lists (`name` plus optional parent `local_name`). Imports are flattened into one plan using parent-local package/environment names; imported package dependencies must be imported explicitly, imported environment base references must map to imported entities, and package environment allowlists are mapped through imported environments. Imported package dependency resolution rules are preserved and remapped; duplicate underlying imports, name collisions, and composition cycles are errors. Child non-secret config values relevant to imported entities are inherited as namespaced defaults and overridden by the top-level `bundle-config.yaml`; `configure` sees the composed definitions and writes only top-level overrides. Child wrapper/default target, child lock files, generated files, child `paths`/build/out directories, and child secrets are ignored. `init` recursively materializes git child bundles and nested repositories under the top-level workspace and writes one authoritative recursive `repositories.lock`; `--update` refreshes the whole tree and failures leave the old lock untouched. Offline `check`/`generate` require nested resources to be initialized and include contributing nested bundle/config files as rebuild prerequisites.
 

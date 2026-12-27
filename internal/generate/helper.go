@@ -68,6 +68,99 @@ need_tmp() {
 	[ -n "$tmp" ] || die "internal error: build option before --work"
 }
 
+sha256_text() {
+	_sha_sum=$(printf '%s' "$1" | sha256sum)
+	printf '%s\n' "${_sha_sum%% *}"
+}
+
+key_append() {
+	_key_label=$1
+	_key_value=$2
+	_key_hash=$(sha256_text "$_key_value") || return 1
+	printf '%s\t%s\n' "$_key_label" "$_key_hash" >> "$tmp/key-material"
+}
+
+key_append_file() {
+	_key_file_label=$1
+	_key_file_path=$2
+	if [ -L "$_key_file_path" ]; then
+		if _key_target=$(readlink -- "$_key_file_path") && _key_target_hash=$(sha256_text "$_key_target"); then
+			key_append "$_key_file_label" "symlink:$_key_target_hash"
+		else
+			key_append "$_key_file_label" "unreadable"
+		fi
+	elif [ -f "$_key_file_path" ]; then
+		if _key_content=$(sha256sum < "$_key_file_path") && _key_mode=$(stat -c '%a' -- "$_key_file_path"); then
+			key_append "$_key_file_label" "file:${_key_mode}:${_key_content%% *}"
+		else
+			key_append "$_key_file_label" "unreadable"
+		fi
+	elif [ -e "$_key_file_path" ]; then
+		if _key_mode=$(stat -c '%a' -- "$_key_file_path"); then
+			key_append "$_key_file_label" "special:$_key_mode"
+		else
+			key_append "$_key_file_label" "unreadable"
+		fi
+	else
+		key_append "$_key_file_label" "missing"
+	fi
+}
+
+stamp_read_key() {
+	[ -f "$1" ] || return 0
+	(
+		IFS= read -r _stamp_schema || exit 1
+		[ "$_stamp_schema" = "schema=1" ] || exit 1
+		IFS= read -r _stamp_key_line || exit 1
+		case "$_stamp_key_line" in
+		key=*)
+			printf '%s\n' "${_stamp_key_line#key=}"
+			exit 0
+			;;
+		esac
+		exit 1
+	) < "$1"
+}
+
+stamp_lookup_hash() {
+	_stamp_file=$1
+	_stamp_want_key=$2
+	_stamp_want_rel=$3
+	[ -f "$_stamp_file" ] || return 1
+	(
+		IFS= read -r _stamp_schema || exit 1
+		[ "$_stamp_schema" = "schema=1" ] || exit 1
+		IFS= read -r _stamp_key_line || exit 1
+		[ "$_stamp_key_line" = "key=$_stamp_want_key" ] || exit 1
+		while IFS= read -r _stamp_tag; do
+			[ "$_stamp_tag" = "file" ] || exit 1
+			IFS= read -r _stamp_rel || exit 1
+			IFS= read -r _stamp_hash || exit 1
+			if [ "$_stamp_rel" = "$_stamp_want_rel" ]; then
+				printf '%s\n' "$_stamp_hash"
+				exit 0
+			fi
+		done
+		exit 1
+	) < "$_stamp_file"
+}
+
+cached_result_matches() {
+	_cache_stamp=$1
+	_cache_key=$2
+	[ -d "$out" ] || return 1
+	while IFS= read -r _cache_rel; do
+		_cache_hash=$(stamp_lookup_hash "$_cache_stamp" "$_cache_key" "$_cache_rel") || return 1
+		[ -f "$out/$_cache_rel" ] || return 1
+		if _cache_actual=$(sha256sum < "$out/$_cache_rel"); then
+			_cache_actual=${_cache_actual%% *}
+		else
+			return 1
+		fi
+		[ "$_cache_actual" = "$_cache_hash" ] || return 1
+	done < "$tmp/expected"
+}
+
 select_environment() {
 	[ "$#" -ge 1 ] || die "select-environment requires an explicit environment argument"
 	requested=$1
@@ -233,6 +326,7 @@ artifact_platform=''
 base_image=''
 base_image_archive=''
 base_image_tag=''
+base_image_key_file=''
 image_tag=''
 output_type=''
 containerfile=''
@@ -246,6 +340,7 @@ while [ "$#" -gt 0 ]; do
 		tmp="$work/.tmp"
 		rm -rf "$tmp"
 		mkdir -p "$tmp/artifacts" "$tmp/dependencies" "$tmp/contexts" "$tmp/args" "$tmp/secrets"
+		: > "$tmp/key-material"
 		shift 2
 		;;
 	--out)
@@ -312,6 +407,17 @@ while [ "$#" -gt 0 ]; do
 		[ "$#" -ge 2 ] || die "--base-image-tag requires a value"
 		base_image_tag=$2
 		shift 2
+		;;
+	--base-image-key-file)
+		[ "$#" -ge 2 ] || die "--base-image-key-file requires a value"
+		base_image_key_file=$2
+		shift 2
+		;;
+	--key-file)
+		[ "$#" -ge 3 ] || die "--key-file requires two values"
+		need_tmp
+		key_append_file "$2" "$3"
+		shift 3
 		;;
 	--image-tag)
 		[ "$#" -ge 2 ] || die "--image-tag requires a value"
@@ -400,6 +506,105 @@ if [ "$output_type" = image ] && [ -z "$image_tag" ]; then
 fi
 [ -f "$containerfile" ] || die "missing Containerfile: $containerfile"
 [ -d "$work" ] || die "missing work directory: $work"
+
+key_append "key-schema" "1"
+key_append "package" "$manifest_package"
+key_append "repository" "$manifest_repository"
+key_append "source-package" "$manifest_source_package"
+key_append "version" "$manifest_version"
+key_append "revision" "$manifest_revision"
+key_append "target" "$manifest_target"
+key_append "build-environment" "$manifest_build_environment"
+key_append "build-platform" "$build_platform"
+key_append "artifact-platform" "$artifact_platform"
+key_append "output-type" "$output_type"
+if [ -n "$base_image_archive" ]; then
+	if [ -n "$base_image_key_file" ]; then
+		_base_key=$(stamp_read_key "$base_image_key_file" 2>/dev/null) || _base_key=''
+	else
+		_base_key=''
+	fi
+	if [ -n "$_base_key" ]; then
+		key_append "base-image" "package-key:$_base_key"
+	else
+		key_append "base-image" "package-key-missing"
+	fi
+else
+	key_append "base-image" "reference:$base_image"
+fi
+
+: > "$tmp/expected"
+i=1
+while [ "$i" -le "$arg_count" ]; do
+	IFS= read -r _key_arg < "$tmp/args/$i"
+	key_append "arg-$i" "$_key_arg"
+	i=$((i + 1))
+done
+
+i=1
+while [ "$i" -le "$secret_count" ]; do
+	{
+		IFS= read -r _key_secret_name
+		IFS= read -r _key_secret_src
+		IFS= read -r _key_secret_required
+	} < "$tmp/secrets/$i"
+	if [ -f "$_key_secret_src" ] && _key_secret_hash=$(sha256sum < "$_key_secret_src"); then
+		_key_secret_hash=${_key_secret_hash%% *}
+	else
+		_key_secret_hash=missing
+	fi
+	key_append "secret-$i" "$_key_secret_name:$_key_secret_required:$_key_secret_hash"
+	i=$((i + 1))
+done
+
+i=1
+while [ "$i" -le "$art_count" ]; do
+	{
+		IFS= read -r _key_artifact_name
+		IFS= read -r _key_artifact_mode
+		IFS= read -r _key_artifact_path
+		IFS= read -r _key_artifact_rel
+		IFS= read -r _key_artifact_prefix
+	} < "$tmp/artifacts/$i"
+	key_append "artifact-$i" "$_key_artifact_name:$_key_artifact_mode:$_key_artifact_path:$_key_artifact_rel"
+	printf '%s\n' "$_key_artifact_rel" >> "$tmp/expected"
+	i=$((i + 1))
+done
+printf '%s\n' "manifest.json" >> "$tmp/expected"
+
+i=1
+while [ "$i" -le "$context_count" ]; do
+	IFS= read -r _key_context_alias < "$tmp/contexts/$i"
+	key_append "context-$i" "$_key_context_alias"
+	i=$((i + 1))
+done
+
+i=1
+while [ "$i" -le "$dep_count" ]; do
+	{
+		IFS= read -r _key_dep_name
+		IFS= read -r _key_dep_mode
+		IFS= read -r _key_dep_source
+		IFS= read -r _key_dep_prefix
+	} < "$tmp/dependencies/$i"
+	if [ -f "$_key_dep_source" ] && _key_dep_hash=$(sha256sum < "$_key_dep_source"); then
+		_key_dep_hash=${_key_dep_hash%% *}
+	else
+		_key_dep_hash=missing
+	fi
+	key_append "dependency-$i" "$_key_dep_name:$_key_dep_mode:$_key_dep_prefix:$_key_dep_hash"
+	i=$((i + 1))
+done
+
+node_key=$(sha256sum < "$tmp/key-material")
+node_key=${node_key%% *}
+
+if [ -f "$work/.stamp" ] && cached_result_matches "$work/.stamp" "$node_key"; then
+	image_tag=''
+	done=1
+	exit 0
+fi
+rm -f "$work/.stamp" "$work/.stamp.tmp"
 
 secret_context="$tmp/secret-context"
 if [ "$secret_count" -gt 0 ]; then
@@ -513,6 +718,8 @@ fi
 if [ "$output_type" = image ] && [ "$art_count" -ne 1 ]; then
 	die "image output type requires exactly one artifact"
 fi
+stamp_new="$tmp/stamp.new"
+printf 'schema=1\nkey=%s\n' "$node_key" > "$stamp_new"
 artifacts_json=''
 artifacts_sep=''
 i=1
@@ -553,6 +760,7 @@ while [ "$i" -le "$art_count" ]; do
 		die "unsupported artifact mode: $artifact_mode"
 		;;
 	esac
+	printf 'file\n%s\n%s\n' "$artifact_rel" "$hash" >> "$stamp_new"
 	artifacts_json="${artifacts_json}${artifacts_sep}${artifact_prefix}${hash}\"}"
 	artifacts_sep=','
 	i=$((i + 1))
@@ -591,6 +799,9 @@ done
 	printf '  "dependencies": [%s]\n' "$dependencies_json"
 	printf '}\n'
 } > "$pubtmp/manifest.json"
+manifest_hash=$(sha256sum < "$pubtmp/manifest.json")
+manifest_hash=${manifest_hash%% *}
+printf 'file\n%s\n%s\n' "manifest.json" "$manifest_hash" >> "$stamp_new"
 
 rm -rf "$pubold"
 if [ -e "$out" ]; then
@@ -604,7 +815,7 @@ if ! mv "$pubtmp" "$out"; then
 	exit 1
 fi
 rm -rf "$pubold"
-printf 'ok\n' > "$work/.stamp.tmp"
+mv "$stamp_new" "$work/.stamp.tmp"
 mv -f "$work/.stamp.tmp" "$work/.stamp"
 done=1
 `

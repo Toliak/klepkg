@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"os"
@@ -41,6 +42,11 @@ type contextSpec struct {
 	Dir   string
 }
 
+type keyFileSpec struct {
+	Label string
+	Path  string
+}
+
 type secretSpec struct {
 	Name     string
 	Path     string
@@ -62,6 +68,7 @@ type nodeData struct {
 	OverlayDir       string
 	BaseImageArchive string
 	BaseImageTag     string
+	BaseImageKeyFile string
 	ImageTag         string
 	Prereqs          []string
 	Artifacts        []artifactSpec
@@ -69,6 +76,7 @@ type nodeData struct {
 	Secrets          []secretSpec
 	Deps             []depSpec
 	Contexts         []contextSpec
+	KeyFiles         []keyFileSpec
 }
 
 func nodeTargetSlug(node *model.Node) (string, error) {
@@ -242,7 +250,8 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 		}
 		nd.BaseImageArchive = path.Join(sourcePub, source.Artifact+".oci.tar")
 		nd.BaseImageTag = imageArtifactTag(sourceNode.Target, sourceNode.BuildEnvironment, sourceNode.LocalName, source.Artifact)
-		nd.Prereqs = append(nd.Prereqs, path.Join(sourceWork, ".stamp"))
+		nd.BaseImageKeyFile = path.Join(sourceWork, ".stamp")
+		nd.Prereqs = append(nd.Prereqs, nd.BaseImageKeyFile)
 	} else if node.BaseImage == "" {
 		return nil, fmt.Errorf("generate: node %q: missing base image", node.ID)
 	}
@@ -252,6 +261,7 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 		return nil, fmt.Errorf("generate: node %q: missing explicit Containerfile", node.ID)
 	}
 	nd.Containerfile = containerfile
+	nd.KeyFiles = append(nd.KeyFiles, keyFileSpec{Label: "containerfile", Path: containerfile})
 	if node.PackageDir != "" {
 		nd.OverlayDir = filepath.Join(node.PackageDir, "overlay")
 	}
@@ -262,6 +272,11 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 			p := filepath.Join(node.PackageDir, name)
 			if info, err := os.Stat(p); err == nil && !info.IsDir() {
 				nd.Prereqs = append(nd.Prereqs, p)
+				label := "package-info"
+				if name == "ARG.yaml" {
+					label = "package-args"
+				}
+				nd.KeyFiles = append(nd.KeyFiles, keyFileSpec{Label: label, Path: p})
 			}
 		}
 		overlayFiles, err := walkFiles(nd.OverlayDir)
@@ -269,6 +284,16 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 			return nil, fmt.Errorf("generate: node %q: %w", node.ID, err)
 		}
 		nd.Prereqs = append(nd.Prereqs, overlayFiles...)
+		for _, file := range overlayFiles {
+			rel, err := filepath.Rel(nd.OverlayDir, file)
+			if err != nil {
+				return nil, fmt.Errorf("generate: node %q: overlay path: %w", node.ID, err)
+			}
+			nd.KeyFiles = append(nd.KeyFiles, keyFileSpec{
+				Label: stableKeyLabel("overlay", filepath.ToSlash(rel)),
+				Path:  file,
+			})
+		}
 	}
 
 	artifacts, err := prepareArtifacts(node)
@@ -303,7 +328,58 @@ func prepareNode(plan *model.Plan, node *model.Node) (*nodeData, error) {
 	nd.Contexts = contexts
 	nd.Prereqs = append(nd.Prereqs, depStamps...)
 
+	contextKeyFiles, err := prepareContextKeyFiles(plan, deps)
+	if err != nil {
+		return nil, err
+	}
+	nd.KeyFiles = append(nd.KeyFiles, contextKeyFiles...)
+	sort.Slice(nd.KeyFiles, func(i, j int) bool {
+		if nd.KeyFiles[i].Label != nd.KeyFiles[j].Label {
+			return nd.KeyFiles[i].Label < nd.KeyFiles[j].Label
+		}
+		return nd.KeyFiles[i].Path < nd.KeyFiles[j].Path
+	})
+
 	return nd, nil
+}
+
+func stableKeyLabel(prefix, identity string) string {
+	sum := sha256.Sum256([]byte(identity))
+	return prefix + "-" + fmt.Sprintf("%x", sum)
+}
+
+func prepareContextKeyFiles(plan *model.Plan, deps []depSpec) ([]keyFileSpec, error) {
+	seen := map[string]bool{}
+	var result []keyFileSpec
+	for _, dep := range deps {
+		depNode := plan.Nodes[dep.Ref.NodeID]
+		if depNode == nil {
+			return nil, fmt.Errorf("generate: dependency node %q disappeared", dep.Ref.NodeID)
+		}
+		pub, err := nodePubDir(plan, depNode)
+		if err != nil {
+			return nil, err
+		}
+		artifacts, err := prepareArtifacts(depNode)
+		if err != nil {
+			return nil, err
+		}
+		rels := make([]string, 0, len(artifacts)+1)
+		for _, artifact := range artifacts {
+			rels = append(rels, artifact.PublishedRel)
+		}
+		rels = append(rels, "manifest.json")
+		for _, rel := range rels {
+			label := stableKeyLabel("context", dep.ContextAlias+"\x00"+rel)
+			if seen[label] {
+				continue
+			}
+			seen[label] = true
+			result = append(result, keyFileSpec{Label: label, Path: path.Join(pub, rel)})
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Label < result[j].Label })
+	return result, nil
 }
 
 func prepareArtifacts(node *model.Node) ([]artifactSpec, error) {
@@ -629,6 +705,7 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString(".DEFAULT_GOAL := all\n")
 	b.WriteString("\n")
 	b.WriteString("KLEPKG_HELPER := $(dir $(lastword $(MAKEFILE_LIST)))klepkg-build.sh\n")
+	b.WriteString("KLEPKG_MAKEFILE := $(lastword $(MAKEFILE_LIST))\n")
 	b.WriteString("BUILD_ENVIRONMENT ?=\n")
 
 	envPlatforms := map[string]string{}
@@ -774,7 +851,12 @@ func writeHeader(b *strings.Builder, plan *model.Plan, nodes []*nodeData) {
 	b.WriteString("NODE_SELECTED_STAMP = $(NODE__$(TARGET_SLUG)__$(PACKAGE))\n")
 	b.WriteString("\n")
 	b.WriteString(".SECONDEXPANSION:\n")
-	b.WriteString(".PHONY: all build dist check-env __klepkg-environment-error\n")
+	b.WriteString(".PHONY: all build dist check-env __klepkg-environment-error")
+	for _, nd := range nodes {
+		b.WriteString(" ")
+		b.WriteString(escapeMake(nd.Stamp))
+	}
+	b.WriteString("\n")
 	b.WriteString("all: check-env $$(ALL_SELECTED_STAMPS)\n")
 	b.WriteString("check-env:\n")
 	b.WriteString("\t@if [ -n \"$(BUILD_ENVIRONMENT)\" ]; then case \" $(KNOWN_BUILD_ENVIRONMENTS) \" in *\" $(BUILD_ENVIRONMENT) \"*) ;; *) echo \"unknown build environment: $(BUILD_ENVIRONMENT)\" >&2; exit 2;; esac; fi\n")
@@ -817,7 +899,7 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 		b.WriteString(" ")
 		b.WriteString(escapeMake(prereq))
 	}
-	b.WriteString(" $(CONFIG_PREREQ)\n")
+	b.WriteString(" $(CONFIG_PREREQ) $(KLEPKG_HELPER) $(KLEPKG_MAKEFILE)\n")
 	b.WriteString("\t@sh '$(KLEPKG_HELPER)' build")
 	writeRecipeArg(b, "--work", nd.Work)
 	writeRecipeArg(b, "--out", nd.Pub)
@@ -833,6 +915,7 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 	if nd.BaseImageArchive != "" {
 		writeRecipeArg(b, "--base-image-archive", nd.BaseImageArchive)
 		writeRecipeArg(b, "--base-image-tag", nd.BaseImageTag)
+		writeRecipeArg(b, "--base-image-key-file", nd.BaseImageKeyFile)
 	} else {
 		writeRecipeArg(b, "--base-image", nd.Node.BaseImage)
 	}
@@ -842,6 +925,9 @@ func writeNode(b *strings.Builder, nd *nodeData) {
 	}
 	writeRecipeArg(b, "--containerfile", nd.Containerfile)
 	writeRecipeArg(b, "--overlay", nd.OverlayDir)
+	for _, keyFile := range nd.KeyFiles {
+		writeRecipeArg(b, "--key-file", keyFile.Label, keyFile.Path)
+	}
 
 	argNames := make([]string, 0, len(nd.Node.Args))
 	for name := range nd.Node.Args {

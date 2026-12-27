@@ -178,6 +178,11 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     )
     assert secret_value not in initial_build.stdout + initial_build.stderr
     assert image_secret_value not in initial_build.stdout + initial_build.stderr
+    for stamp in (root / BUILD).rglob(".stamp"):
+        stamp_text = read_text(stamp)
+        assert "key=" in stamp_text, f"missing build key in {stamp}"
+        assert secret_value not in stamp_text
+        assert image_secret_value not in stamp_text
 
     secret_app_output = (
         root / OUT / "linux-amd64/alpine-amd64/secret-app/data/secret-app.txt"
@@ -321,13 +326,26 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     changed_ns = stamps["linux-amd64/alpine-amd64/middle"] + 1_000_000
     os.utime(middle_a, ns=(changed_ns, changed_ns))
     make(root, "-j", "2")
-    after = stamp_times(root)
-    assert_changed(
-        stamps, after, "linux-amd64/alpine-amd64/middle", "linux-amd64/alpine-amd64/app"
-    )
+    after_touch = stamp_times(root)
     assert_unchanged(
         stamps,
+        after_touch,
+        "linux-amd64/alpine-amd64/middle",
+        "linux-amd64/alpine-amd64/app",
+    )
+
+    middle_a.write_text(middle_a.read_text() + "\n# changed\n")
+    make(root, "-j", "2")
+    after = stamp_times(root)
+    assert_changed(
+        after_touch,
         after,
+        "linux-amd64/alpine-amd64/middle",
+    )
+    assert_unchanged(
+        after_touch,
+        after,
+        "linux-amd64/alpine-amd64/app",
         "linux-arm64/alpine-amd64/base",
         "linux-arm64/alpine-amd64/middle",
         "linux-arm64/alpine-amd64/app",
@@ -339,15 +357,25 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     base_changed_ns = after["linux-amd64/alpine-amd64/image-base"] + 1_000_000
     os.utime(base_containerfile, ns=(base_changed_ns, base_changed_ns))
     make(root, "-j", "2")
+    after_base_touch = stamp_times(root)
+    assert_unchanged(
+        after,
+        after_base_touch,
+        "linux-amd64/alpine-amd64/image-base",
+        "linux-amd64/derived-amd64/derived-app",
+    )
+
+    base_containerfile.write_text(base_containerfile.read_text() + "\n# changed\n")
+    make(root, "-j", "2")
     after_base = stamp_times(root)
     assert_changed(
-        after,
+        after_base_touch,
         after_base,
         "linux-amd64/alpine-amd64/image-base",
         "linux-amd64/derived-amd64/derived-app",
     )
     assert_unchanged(
-        after,
+        after_base_touch,
         after_base,
         "linux-amd64/alpine-amd64/base",
         "linux-amd64/alpine-amd64/middle",
@@ -356,6 +384,30 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         "linux-arm64/alpine-amd64/middle",
         "linux-arm64/alpine-amd64/app",
     )
+
+    base_archive = root / OUT / "linux-amd64/alpine-amd64/image-base/image.oci.tar"
+    archive_before = base_archive.read_bytes()
+    time.sleep(1.1)
+    base_archive.write_bytes(b"damaged")
+    make(root, "-j", "2")
+    after_base_repair = stamp_times(root)
+    assert_changed(
+        after_base,
+        after_base_repair,
+        "linux-amd64/alpine-amd64/image-base",
+    )
+    assert_unchanged(
+        after_base,
+        after_base_repair,
+        "linux-amd64/derived-amd64/derived-app",
+        "linux-amd64/alpine-amd64/base",
+        "linux-amd64/alpine-amd64/middle",
+        "linux-amd64/alpine-amd64/app",
+    )
+    assert base_archive.read_bytes() != archive_before, (
+        "rebuilt image archive unexpectedly retained identical bytes"
+    )
+    after_base = after_base_repair
 
     before_failure = stamp_times(root)
     app_a = root / "packages/app/target-a.Containerfile"

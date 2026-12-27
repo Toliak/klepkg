@@ -594,6 +594,9 @@ func TestHelperDistPublishesAndReplaces(t *testing.T) {
 }
 
 func TestGeneratedMakefileDistTargetRunsWithoutKlepkgOrPodman(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("build environment selection fixture is linux/amd64")
+	}
 	if _, err := exec.LookPath("make"); err != nil {
 		t.Skip("make is not installed")
 	}
@@ -603,36 +606,10 @@ func TestGeneratedMakefileDistTargetRunsWithoutKlepkgOrPodman(t *testing.T) {
 	if err := Generate(plan, makefile); err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]string{
-		"out/linux-amd64/debian-amd64/base/lib/lib.txt":    "lib\n",
-		"out/linux-amd64/debian-amd64/base/src/src.tar.gz": "src\n",
-		"out/linux-amd64/debian-amd64/app/bin/bin.txt":     "bin\n",
-	}
-	for rel, content := range files {
-		full := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	stampTime := time.Now().Add(time.Hour)
-	for _, node := range plan.Nodes {
-		stamp := filepath.Join(root, "build", "linux-amd64", "debian-amd64", node.LocalName, ".stamp")
-		if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(stamp, []byte("ok\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(stamp, stampTime, stampTime); err != nil {
-			t.Fatal(err)
-		}
-	}
+	bindir, _ := writeFakeRootfsPodman(t, root)
 	cmd := exec.Command("make", "-f", ".klepkg/generated/Makefile", "dist")
 	cmd.Dir = root
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	cmd.Env = []string{"PATH=" + bindir + ":" + os.Getenv("PATH")}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("make dist: %v\n%s", err, out)
 	}
@@ -644,7 +621,7 @@ func TestGeneratedMakefileDistTargetRunsWithoutKlepkgOrPodman(t *testing.T) {
 	}
 	cmd = exec.Command("make", "-f", ".klepkg/generated/Makefile", "dist", "TARGET=linux/arm64")
 	cmd.Dir = root
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	cmd.Env = []string{"PATH=" + bindir + ":" + os.Getenv("PATH")}
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "unknown target") {
 		t.Fatalf("unknown target dist: %v\n%s", err, out)
 	}
@@ -738,34 +715,40 @@ func TestGeneratedMakefileNoOpBuildExportsOCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	node := plan.Nodes[plan.Order[0]]
-	archive := filepath.Join(root, "out", "linux-amd64", "debian-amd64", "base", "image.oci.tar")
-	if err := os.MkdirAll(filepath.Dir(archive), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(archive, []byte("oci"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	stamp := filepath.Join(root, "build", "linux-amd64", "debian-amd64", "base", ".stamp")
-	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(stamp, []byte("ok\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	stampTime := time.Now().Add(time.Hour)
-	if err := os.Chtimes(stamp, stampTime, stampTime); err != nil {
-		t.Fatal(err)
-	}
 	bin := filepath.Join(root, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	log := filepath.Join(root, "podman.log")
-	podman := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\nexit 0\n"
+	podman := `#!/bin/sh
+printf '%s\n' "$*" >> ` + log + `
+if [ "${1:-}" = save ]; then
+	prev=''
+	for a in "$@"; do
+		if [ "$prev" = 1 ]; then
+			printf 'oci' > "$a"
+			exit 0
+		fi
+		prev=''
+		if [ "$a" = -o ]; then prev=1; fi
+	done
+	exit 1
+fi
+exit 0
+`
 	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte(podman), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("make", "-f", ".klepkg/generated/Makefile", "build")
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("initial make build: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command("make", "-f", ".klepkg/generated/Makefile", "build")
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH")}
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -781,5 +764,449 @@ func TestGeneratedMakefileNoOpBuildExportsOCI(t *testing.T) {
 	want := "load -i " + archiveRel + "\ntag " + tempTag + " " + finalRef + "\nimage rm " + tempTag + "\n"
 	if string(got) != want {
 		t.Fatalf("podman log = %q, want %q", got, want)
+	}
+}
+
+func writeFakeRootfsPodman(t *testing.T, root string) (bindir, log string) {
+	t.Helper()
+	bindir = filepath.Join(root, "bin")
+	if err := os.MkdirAll(bindir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log = filepath.Join(root, "podman.log")
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> ` + log + `
+if [ "${1:-}" = save ]; then
+	prev=''
+	for a in "$@"; do
+		if [ "$prev" = 1 ]; then
+			printf 'oci' > "$a"
+			exit 0
+		fi
+		prev=''
+		if [ "$a" = -o ]; then prev=1; fi
+	done
+	exit 1
+fi
+out=''
+containerfile=''
+prev=''
+for a in "$@"; do
+	if [ "$prev" = 1 ]; then containerfile=$a; fi
+	prev=''
+	if [ "$a" = -f ]; then prev=1; fi
+	case "$a" in
+	type=local,dest=*) out=${a#type=local,dest=} ;;
+	esac
+done
+printf 'out=%s\n' "$out" >> ` + log + `
+case "$*" in
+*"/base/Containerfile"*)
+	mkdir -p "$out/out"
+	if grep -q '# changed' "$containerfile"; then
+		printf 'lib2\n' > "$out/out/lib.txt"
+	else
+		printf 'lib\n' > "$out/out/lib.txt"
+	fi
+	printf 'src\n' > "$out/out/src.tar.gz"
+	;;
+*"/app/Containerfile"*)
+	mkdir -p "$out/out"
+	printf 'bin\n' > "$out/out/bin.txt"
+	;;
+*)
+	exit 2
+	;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bindir, "podman"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bindir, log
+}
+
+func runTestMake(t *testing.T, root, bindir string) string {
+	t.Helper()
+	cmd := exec.Command("make", "-f", ".klepkg/generated/Makefile", "build", "TARGET=linux/amd64")
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + bindir + ":" + os.Getenv("PATH")}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		log, _ := os.ReadFile(filepath.Join(root, "podman.log"))
+		t.Fatalf("make build: %v\n%s\npodman log:\n%s", err, out, log)
+	}
+	return string(out)
+}
+
+func testStampInfo(t *testing.T, root, name string) (time.Time, []byte) {
+	t.Helper()
+	stamp := filepath.Join(root, "build", "linux-amd64", "debian-amd64", name, ".stamp")
+	info, err := os.Stat(stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime(), data
+}
+
+func readPodmanLog(t *testing.T, log string) string {
+	t.Helper()
+	data, err := os.ReadFile(log)
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestBuildKeySkipsUnchangedNodesAndReusesImageIdentity(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("build environment selection fixture is linux/amd64")
+	}
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make is not installed")
+	}
+	plan := testPlan(t)
+	root := t.TempDir()
+	makefile := filepath.Join(root, ".klepkg", "generated", "Makefile")
+	if err := Generate(plan, makefile); err != nil {
+		t.Fatal(err)
+	}
+	bindir, log := writeFakeRootfsPodman(t, root)
+
+	runTestMake(t, root, bindir)
+	baseTime, _ := testStampInfo(t, root, "base")
+	appTime, _ := testStampInfo(t, root, "app")
+
+	if err := os.WriteFile(log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestMake(t, root, bindir)
+	if got := readPodmanLog(t, log); got != "" {
+		t.Fatalf("no-op build invoked podman:\n%s", got)
+	}
+	if got, _ := testStampInfo(t, root, "base"); !got.Equal(baseTime) {
+		t.Fatal("no-op build modified base stamp")
+	}
+	if got, _ := testStampInfo(t, root, "app"); !got.Equal(appTime) {
+		t.Fatal("no-op build modified app stamp")
+	}
+
+	base := plan.Nodes[plan.Order[0]]
+	time.Sleep(10 * time.Millisecond)
+	if err := os.Chtimes(base.Containerfile, time.Now(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	runTestMake(t, root, bindir)
+	if got := readPodmanLog(t, log); got != "" {
+		t.Fatalf("mtime-only change invoked podman:\n%s", got)
+	}
+	if got, _ := testStampInfo(t, root, "base"); !got.Equal(baseTime) {
+		t.Fatal("mtime-only change modified base stamp")
+	}
+
+	time.Sleep(10 * time.Millisecond)
+	if err := os.WriteFile(base.Containerfile, []byte("FROM ${BASE_IMAGE}\n# recipe-only\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestMake(t, root, bindir)
+	newBaseTime, _ := testStampInfo(t, root, "base")
+	newAppTime, _ := testStampInfo(t, root, "app")
+	if !newBaseTime.After(baseTime) {
+		t.Fatal("changed base recipe did not rebuild base")
+	}
+	if !newAppTime.Equal(appTime) {
+		t.Fatal("unchanged rootfs dependency artifact rebuilt app")
+	}
+	if got := readPodmanLog(t, log); !strings.Contains(got, "/base/Containerfile") || strings.Contains(got, "/app/Containerfile") {
+		t.Fatalf("changed base recipe rebuilt wrong nodes:\n%s", got)
+	}
+
+	time.Sleep(10 * time.Millisecond)
+	if err := os.WriteFile(base.Containerfile, []byte("FROM ${BASE_IMAGE}\n# changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestMake(t, root, bindir)
+	changedBaseTime, _ := testStampInfo(t, root, "base")
+	changedAppTime, _ := testStampInfo(t, root, "app")
+	if !changedBaseTime.After(newBaseTime) {
+		t.Fatal("changed base output did not rebuild base")
+	}
+	if !changedAppTime.After(newAppTime) {
+		t.Fatal("changed rootfs dependency artifact did not rebuild app")
+	}
+	if got := readPodmanLog(t, log); !strings.Contains(got, "/base/Containerfile") || !strings.Contains(got, "/app/Containerfile") {
+		t.Fatalf("changed dependency artifact did not rebuild base and app:\n%s", got)
+	}
+	newBaseTime = changedBaseTime
+	newAppTime = changedAppTime
+
+	// Rebuild only the base output while its inputs stay unchanged. Its
+	// archive bytes may change, but the build key remains the consumer input.
+	baseOut := filepath.Join(root, "out", "linux-amd64", "debian-amd64", "base", "lib", "lib.txt")
+	if err := os.WriteFile(baseOut, []byte("damaged"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestMake(t, root, bindir)
+	if got, _ := testStampInfo(t, root, "base"); !got.After(newBaseTime) {
+		t.Fatal("damaged output did not rebuild base")
+	}
+	if got, _ := testStampInfo(t, root, "app"); !got.Equal(newAppTime) {
+		t.Fatal("rebuilt base with unchanged key invalidated app")
+	}
+	if got := readPodmanLog(t, log); strings.Contains(got, "/app/Containerfile") {
+		t.Fatalf("app rebuilt for unchanged base key:\n%s", got)
+	}
+
+	// Stamps from before build keys existed are rejected and rebuilt once.
+	baseStamp := filepath.Join(root, "build", "linux-amd64", "debian-amd64", "base", ".stamp")
+	latestBaseTime, _ := testStampInfo(t, root, "base")
+	if err := os.WriteFile(baseStamp, []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	runTestMake(t, root, bindir)
+	if got, _ := testStampInfo(t, root, "base"); !got.After(latestBaseTime) {
+		t.Fatal("legacy stamp was not replaced with a keyed stamp")
+	}
+	if got, _ := testStampInfo(t, root, "app"); !got.Equal(newAppTime) {
+		t.Fatal("legacy base stamp replacement invalidated app")
+	}
+}
+
+func imageConsumerPlan(t *testing.T) (*model.Plan, string, string) {
+	t.Helper()
+	root := t.TempDir()
+	baseDir := filepath.Join(root, "imagebase")
+	appDir := filepath.Join(root, "imageapp")
+	for _, dir := range []string{baseDir, appDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseContainerfile := filepath.Join(baseDir, "Containerfile")
+	appContainerfile := filepath.Join(appDir, "Containerfile")
+	if err := os.WriteFile(baseContainerfile, []byte("FROM ${BASE_IMAGE}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(appContainerfile, []byte("FROM ${BASE_IMAGE}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	baseID := model.NodeID("local", "imagebase", "linux/amd64", "seed-env")
+	appID := model.NodeID("local", "imageapp", "linux/arm64", "production-env")
+	base := &model.Node{
+		ID:               baseID,
+		Repository:       "local",
+		Package:          "imagebase",
+		LocalName:        "imagebase",
+		PackageVersion:   "1.0",
+		PackageRevision:  "1",
+		Target:           "linux/amd64",
+		BuildEnvironment: "seed-env",
+		BuildPlatform:    "linux/amd64",
+		Family:           "debian",
+		BaseImage:        "docker.io/library/debian@sha256:abc",
+		OutputType:       model.OutputTypeImage,
+		Containerfile:    baseContainerfile,
+		Args:             map[string]string{"BASE_IMAGE": "docker.io/library/debian@sha256:abc"},
+		Outputs: map[string]model.Output{
+			"image": {Mode: model.OutputModeImage, ExportFilename: "imagebase.oci.tar"},
+		},
+	}
+	app := &model.Node{
+		ID:               appID,
+		Repository:       "local",
+		Package:          "imageapp",
+		LocalName:        "imageapp",
+		PackageVersion:   "1.0",
+		PackageRevision:  "1",
+		Target:           "linux/arm64",
+		BuildEnvironment: "production-env",
+		BuildPlatform:    "linux/amd64",
+		Family:           "debian",
+		OutputType:       model.OutputTypeRootfs,
+		Containerfile:    appContainerfile,
+		Outputs: map[string]model.Output{
+			"data": {Path: "/out/data.txt", Mode: model.OutputModeRaw},
+		},
+		BaseImageSource: optional.Some(model.BaseImageSource{
+			NodeID:     baseID,
+			Repository: "local",
+			Package:    "imagebase",
+			LocalName:  "imagebase",
+			Artifact:   "image",
+		}),
+	}
+	return &model.Plan{
+		DefaultTarget: "linux/arm64",
+		Nodes:         map[string]*model.Node{baseID: base, appID: app},
+		Order:         []string{baseID, appID},
+	}, baseContainerfile, appContainerfile
+}
+
+func writeFakeImagePodman(t *testing.T, root string) (bindir, log string) {
+	t.Helper()
+	bindir = filepath.Join(root, "bin")
+	if err := os.MkdirAll(bindir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log = filepath.Join(root, "podman.log")
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> ` + log + `
+case "${1:-}" in
+load)
+	exit 0
+	;;
+save)
+	prev=''
+	for a in "$@"; do
+		if [ "$prev" = 1 ]; then
+			printf 'oci-%s' "$(date +%s%N)" > "$a"
+			exit 0
+		fi
+		prev=''
+		if [ "$a" = -o ]; then prev=1; fi
+	done
+	exit 1
+	;;
+esac
+out=''
+for a in "$@"; do
+	case "$a" in
+	type=local,dest=*) out=${a#type=local,dest=} ;;
+	esac
+done
+case "$*" in
+*"/imageapp/Containerfile"*)
+	mkdir -p "$out/out"
+	printf 'data\n' > "$out/out/data.txt"
+	;;
+*"/imagebase/Containerfile"*)
+	;;
+*)
+	exit 2
+	;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bindir, "podman"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bindir, log
+}
+
+func runImageConsumerMake(t *testing.T, root, bindir string) {
+	t.Helper()
+	cmd := exec.Command("make", "-f", ".klepkg/generated/Makefile", "build", "TARGET=linux/arm64")
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + bindir + ":" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		log, _ := os.ReadFile(filepath.Join(root, "podman.log"))
+		t.Fatalf("make build: %v\n%s\npodman log:\n%s", err, out, log)
+	}
+}
+
+func TestImageBaseUsesBuildKeyNotArchiveBytes(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("build environment selection fixture is linux/amd64")
+	}
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make is not installed")
+	}
+	plan, baseContainerfile, _ := imageConsumerPlan(t)
+	root := t.TempDir()
+	makefile := filepath.Join(root, ".klepkg", "generated", "Makefile")
+	if err := Generate(plan, makefile); err != nil {
+		t.Fatal(err)
+	}
+	bindir, log := writeFakeImagePodman(t, root)
+	runImageConsumerMake(t, root, bindir)
+
+	baseStamp := filepath.Join(root, "build", "linux-amd64", "seed-env", "imagebase", ".stamp")
+	appStamp := filepath.Join(root, "build", "linux-arm64", "production-env", "imageapp", ".stamp")
+	archive := filepath.Join(root, "out", "linux-amd64", "seed-env", "imagebase", "image.oci.tar")
+	baseBefore, err := os.Stat(baseStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appBefore, err := os.Stat(appStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveBefore, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	time.Sleep(10 * time.Millisecond)
+	if err := os.WriteFile(archive, []byte("damaged"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runImageConsumerMake(t, root, bindir)
+	baseAfter, err := os.Stat(baseStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appAfter, err := os.Stat(appStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveAfter, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !baseAfter.ModTime().After(baseBefore.ModTime()) {
+		t.Fatal("damaged image archive did not rebuild base")
+	}
+	if bytes.Equal(archiveBefore, archiveAfter) {
+		t.Fatal("image rebuild did not produce different archive bytes")
+	}
+	if !appAfter.ModTime().Equal(appBefore.ModTime()) {
+		t.Fatal("different image archive bytes invalidated consumer")
+	}
+	if got := readPodmanLog(t, log); strings.Contains(got, "/imageapp/Containerfile") {
+		t.Fatalf("consumer rebuilt for unchanged base build key:\n%s", got)
+	}
+
+	time.Sleep(10 * time.Millisecond)
+	if err := os.WriteFile(baseContainerfile, []byte("FROM ${BASE_IMAGE}\n# changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runImageConsumerMake(t, root, bindir)
+	baseChanged, err := os.Stat(baseStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appChanged, err := os.Stat(appStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !baseChanged.ModTime().After(baseAfter.ModTime()) {
+		t.Fatal("changed image recipe did not rebuild base")
+	}
+	if !appChanged.ModTime().After(appAfter.ModTime()) {
+		t.Fatal("changed image build key did not rebuild consumer")
+	}
+	if got := readPodmanLog(t, log); !strings.Contains(got, "/imagebase/Containerfile") || !strings.Contains(got, "/imageapp/Containerfile") {
+		t.Fatalf("changed image recipe did not rebuild base and consumer:\n%s", got)
 	}
 }
