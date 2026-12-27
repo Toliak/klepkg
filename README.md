@@ -17,8 +17,8 @@ klepkg init [--update]          # materialize repositories and write the lock
 klepkg configure [--defaults]   # collect environment values
 klepkg check                    # validate offline; no writes or Podman
 klepkg plan [--package <name>] [--target <platform|all>]  # inspect without executing
-klepkg build [--package <name>] [--target <platform|all>] [--jobs <n>]
-klepkg dist [--target <platform|all>]
+klepkg build [--package <name>] [--target <platform|all>] [--build-environment <name>] [--jobs <n>]
+klepkg dist [--target <platform|all>] [--build-environment <name>] [--jobs <n>]
 klepkg clean
 klepkg schema [bundle|info|arg|bundle-config]  # print an embedded JSON Schema to stdout
 klepkg --version
@@ -31,19 +31,22 @@ commands.
 
 ## Documentation
 
-- [Workflow](docs/workflow.md) — prerequisites, command lifecycle, execution
-  model, repository locking, recovery, and cleanup
-- [Bundle and package format](docs/bundle-and-packages.md) — bundle files,
-  composed child bundles, selections, targets, build environments, package
-  metadata, outputs, and dependency handoff
-- [Configuration](docs/configuration.md) — `ARG.yaml`, `bundle-config.yaml`,
-  expressions and wiring, `configure` modes, and secrets
-- [Wrapper](docs/wrapper.md) — `klepkgw`, `klepkgw.conf`, release assets,
-  verified downloads, and the `KLEPKG_FILE` development override
-- [Development](docs/development.md) — build, test, lint, end-to-end, and
-  release workflow
-- [Design baseline](docs/design.md) — architecture decisions, constraints, and
-  deferred features
+Start with [Quick start](docs/quickstart.md); the remaining guides are
+task-oriented and share one field reference:
+
+- [Quick start](docs/quickstart.md) — build one package from an empty bundle
+- [Bundle](docs/bundle.md) — `bundle.yaml`, selections, targets, paths, and child bundles
+- [Packages](docs/packages.md) — `INFO.yaml`, rootfs and image outputs, Containerfile contract
+- [Dependencies](docs/dependencies.md) — declaring and consuming build dependencies
+- [Build environments and base images](docs/base-images.md) — external and package-built `BASE_IMAGE`, inheritance chains
+- [Configuration](docs/configuration.md) — `ARG.yaml`, `bundle-config.yaml`, wiring, `configure`
+- [Secrets](docs/secrets.md) — secret storage and read-only bind mounts
+- [Distribution and OCI export](docs/distribution.md) — multi-target `dist` and `oci_export`
+- [Reference](docs/reference.md) — field tables, reserved names, paths, commands
+- [Workflow](docs/workflow.md) — prerequisites, lifecycle, locking, recovery
+- [Wrapper](docs/wrapper.md) — `klepkgw`, `klepkgw.conf`, verified downloads, `KLEPKG_FILE`
+- [Development](docs/development.md) — build, test, lint, end-to-end, and release workflow
+- [Design baseline](docs/design.md) — architecture decisions, constraints, deferred features
 
 ## Development
 
