@@ -13,9 +13,9 @@ packages, reserved ARG names, regex compilation, and path safety.
 writes the exact embedded schema to stdout, for example:
 
 ```sh
-./klepkgw klepkg:schema info > info.schema.json
-./klepkgw klepkg:schema arg > arg.schema.json
-./klepkgw klepkg:schema bundle-config > bundle-config.schema.json
+./klepkgw schema info > info.schema.json
+./klepkgw schema arg > arg.schema.json
+./klepkgw schema bundle-config > bundle-config.schema.json
 ```
 
 ## Bundle files
@@ -34,8 +34,6 @@ writes the exact embedded schema to stdout, for example:
   - `.klepkg/tool/klepkg` — downloaded tool
   - `.klepkg/secrets/<local-package>/<ARG>` — per-secret files, mode `0600`
   - `.klepkg/repos/` — materialized external repositories
-  - `.klepkg/generated/Makefile` and `.klepkg/generated/klepkg-build.sh` —
-    generated build files
 - `packages/` — optional bundle-local packages
 - `bundles/` — optional bundle-local child bundles
 - `<paths.build>/`, `<paths.out>/`, and `<paths.dist>/` — build state, published
@@ -112,16 +110,15 @@ Imported package dependencies must also be imported; imported environment base
 references must map to imported packages/environments; package environment
 allowlists are intersected with imported environments. Name collisions,
 duplicate underlying imports, and composition cycles are errors. Child
-`default_target`, `paths`/build/out directories, wrapper files, generated
+`default_target`, `paths`/build/out directories, wrapper files, legacy generated
 files, child `repositories.lock`, and child secrets are ignored.
 
 Child non-secret configuration values relevant to imported packages/environments
 are inherited as namespaced defaults and overridden by the parent's
 `bundle-config.yaml`. `init` recursively materializes child bundles and their
 repositories under the top-level `.klepkg/repos/` workspace and writes a recursive
-`repositories.lock`; `check` and `generate` load the composition offline from
-those initialized resources. Contributing child bundle and configuration files
-are included in generated build prerequisites.
+`repositories.lock`; `check`, `plan`, `build`, and `dist` load the composition offline from
+those initialized resources.
 
 ## Package definitions
 
@@ -159,12 +156,12 @@ With `oci_export.enabled: true` in `bundle.yaml`, every selected image package i
 also loaded into local Podman storage after a successful build and tagged as
 `<oci_export.prefix><output.name>:<resolved version>` with no inserted slash,
 `latest` tag, or platform suffix. The prefix is required when enabled and the
-combined reference is validated during `check` and `generate`; duplicate
+combined reference is validated during `check` and `plan`; duplicate
 references that can be selected together are rejected. Export is a post-build
-phase of the generated `build` target, so it also runs for no-op rebuilds using
+phase of `klepkg build`, so it also runs for no-op rebuilds using
 the published archive and preserves successful package stamps if only the
 Podman load/tag step fails. Final tagged images are left in Podman storage by
-`bundle:clean`.
+`klepkg clean`.
 
 Recipes receive both `KLEPKG_BUILD_PLATFORM`/`KLEPKG_BUILD_OS`/`KLEPKG_BUILD_ARCH`
 (and variant) and
@@ -172,7 +169,7 @@ Recipes receive both `KLEPKG_BUILD_PLATFORM`/`KLEPKG_BUILD_OS`/`KLEPKG_BUILD_ARC
 variant) as reserved build arguments. Native and cross builds share one target
 per artifact platform. Each requested package and target selects the unique
 allowed build environment matching the host platform; multiple host matches
-require explicit `BUILD_ENVIRONMENT=<name>`, which must be allowed for every
+require explicit `--build-environment <name>`, which must be allowed for every
 requested package. Different packages may therefore build in different
 environments in one invocation.
 
@@ -197,21 +194,23 @@ consumer's environment; another allowed environment is used only when the
 dependency opts in with `allow_cross_environment: true`. A dependency may select
 only the artifacts it needs.
 
-## Generated build files
+## Build execution
 
-`klepkg generate` writes `.klepkg/generated/Makefile` and its deterministic sibling
-`.klepkg/generated/klepkg-build.sh`. The Makefile contains the resolved graph, stamp
-prerequisites, and per-node build invocations; the helper owns cleanup, secret
-context staging, Podman invocation, output validation, file copying, manifest
-generation, atomic publication, flat `dist` publication, and a `clean` command
-for the configured build/out/dist roots embedded at generation time. The
-generated `dist` target builds the selected `TARGET` (default target, or
-`TARGET=all`) and replaces `<paths.dist>/` atomically. `bundle:clean` invokes that helper
-and then removes `.klepkg/generated/`, preserving `.klepkg/tool`,
-`.klepkg/secrets`, and `.klepkg/repos`; if the helper is absent it can only
-remove generated files and reports the limitation. No archiving is performed on the host. Both
-files execute without `klepkg` and must not be edited by hand. Packages with
-secret arguments receive them through a staged `klepkg_secrets` named build
-context and read-only bind mounts, never as build ARGs; secret files are stamp
-prerequisites and Podman's bind-mount checksum handles per-`RUN` cache
-invalidation.
+`klepkg build` resolves the current bundle and executes the selected graph
+directly. It computes build keys, checks stamps and published file hashes,
+stages secrets, invokes local Podman, validates declared outputs, writes
+manifests, and publishes outputs atomically. Independent nodes run in parallel
+up to `--jobs`; a failed node removes its stamp and preserves previously
+published outputs while the command stops scheduling new nodes. `klepkg plan`
+renders the same selected graph and intended operations without writing or
+executing anything. `klepkg dist` builds the selected target and atomically
+replaces `<paths.dist>/`; `klepkg clean` removes configured build, output, and
+dist directories plus any legacy `.klepkg/generated/` directory while
+preserving `.klepkg/tool`, `.klepkg/secrets`, and `.klepkg/repos`. No archiving
+is performed on the host.
+
+Packages with secret arguments receive them through a staged `klepkg_secrets`
+named build context and read-only bind mounts, never as build ARGs. Secret file
+hash changes participate in build keys, and Podman's bind-mount checksum handles
+per-`RUN` cache invalidation. There are no generated Makefiles or generated
+shell build helpers.

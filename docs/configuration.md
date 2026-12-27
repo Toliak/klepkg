@@ -29,8 +29,8 @@ Embedded JSON Schemas for `ARG.yaml` and `bundle-config.yaml` can be printed
 outside a bundle for editor tooling:
 
 ```sh
-./klepkgw klepkg:schema arg > arg.schema.json
-./klepkgw klepkg:schema bundle-config > bundle-config.schema.json
+./klepkgw schema arg > arg.schema.json
+./klepkgw schema bundle-config > bundle-config.schema.json
 ```
 
 ## Package arguments
@@ -91,7 +91,7 @@ bundle-local values (never prompted and not auto-passed as build ARGs). In
 bundle scope `${NAME}` refers to a bundle-local value and `${package/ARG}` to a
 package variable. References resolve recursively with cycle detection, and
 secret-tainted values may not leak into non-secret values, build-environment
-fields, build ARGs, generated files, logs, or manifests. Explicit values in
+fields, build ARGs, logs, or manifests. Explicit values in
 `bundle-config.yaml` override package defaults; keys like `pinp/PINP_VERSION`
 override package defaults, while unqualified keys are bundle-local values.
 `bundle.yaml` build environments may also use `${...}` expansions.
@@ -100,7 +100,7 @@ preserve comments or hand-authored formatting.
 
 ## Configure dialog
 
-`./klepkgw klepkg:configure` runs `klepkg configure` directly on the host. It
+`./klepkgw configure` runs `klepkg configure` directly on the host. It
 loads package `ARG.yaml` definitions, prompts for package variables not
 supplied by expressions, updates non-secret values in `bundle-config.yaml`, and
 writes secret values to `.klepkg/secrets/<local-package>/<ARG>` files. Each
@@ -111,13 +111,13 @@ bundle-local and `${...}` wiring entries, but rewrites `bundle-config.yaml`
 deterministically: hand-authored comments and formatting are not preserved.
 Re-runs are idempotent and use existing answers as defaults.
 
-Configuration values are collected only by `./klepkgw klepkg:configure`;
-`./klepkgw klepkg:init` does not consume them.
+Configuration values are collected only by `./klepkgw configure`;
+`./klepkgw init` does not consume them.
 
 For non-interactive use, pass `--defaults` or an answers file:
 
 ```sh
-./klepkgw klepkg:configure --answers answers.yaml
+./klepkgw configure --answers answers.yaml
 ```
 
 The answers file must be a host path readable by the `klepkg` process and uses
@@ -136,7 +136,7 @@ atomically; an external mechanism may also populate them at runtime. Secrets
 are never stored in `bundle-config.yaml`.
 
 Package arguments whose type is `secret` are not passed as build ARGs. The
-generated helper stages them into a named `klepkg_secrets` build context and
+build executor stages them into a named `klepkg_secrets` build context and
 recipes consume them with a read-only bind mount:
 
 ```dockerfile
@@ -155,10 +155,10 @@ while earlier layers stay cached; no `--no-cache` is required. Secret content
 checksums may appear in local intermediate cache metadata.
 
 Image-output packages that declare secrets emit an unconditional warning during
-`check`/`generate` and when built. The tool cannot verify that a multi-stage
+`check`/`plan` and when built. The tool cannot verify that a multi-stage
 recipe's final image rootfs is free of secret material, so it does not attempt
 to restrict or suppress the warning.
 
-Secret values are never written into ARG values, generated Makefiles, build
-manifests, logs, or other committed files. `configure` is local: no network
+Secret values are never written into ARG values, build manifests, logs, or
+other committed files. `configure` is local: no network
 access, no Podman, no builds.

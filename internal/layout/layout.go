@@ -37,7 +37,7 @@ func ReposDir(root string) string {
 	return filepath.Join(root, StateDir, ReposDirName)
 }
 
-// GeneratedDir returns the ignored directory for generated build files.
+// GeneratedDir returns the legacy generated build directory removed by clean.
 func GeneratedDir(root string) string {
 	return filepath.Join(root, StateDir, GeneratedDirName)
 }

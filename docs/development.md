@@ -1,8 +1,10 @@
 # Development
 
 Requirements: Go (see `go.mod`), a POSIX shell, coreutils, `sha256sum`, `curl`
-or `wget`, Make, local Podman supporting `--build-context`, read-only bind
-mounts, and `--output`, and for the end-to-end suite `uv` with Python 3.13. No host archive tools are
+or `wget`, local Podman supporting `--build-context`, read-only bind mounts, and
+`--output`, and for the end-to-end suite `uv` with Python 3.13. GNU Make is used
+only by this repository's development Makefile; bundle builds execute directly
+through `klepkg`. No host archive tools are
 required; packages create archives inside their Containerfile. No Git CLI is
 required: repository materialization uses pure-Go go-git v6 and supports SHA-1
 and SHA-256 repositories.
@@ -28,7 +30,7 @@ pins:
 
 ```sh
 make -C ../klepkg build
-KLEPKG_FILE="$PWD/../klepkg/dist/klepkg" ./klepkgw klepkg:check
+KLEPKG_FILE="$PWD/../klepkg/dist/klepkg" ./klepkgw check
 ```
 
 The end-to-end suite is a black-box pytest harness that drives a prebuilt
@@ -48,14 +50,16 @@ and dependency context aliases, explicit Containerfile selection, artifact-only
 exports, package-built base images, composed child bundle imports with inherited
 configuration and overrides, mixed build-environment selection, cross-environment
 dependencies, secret bind-mount builds with cache-aware secret rotation, image
-output secret warnings, all-packages/TARGET=all builds, flat dist exports,
-no-op rebuilds, target-specific rebuilds, and failed build cleanup.
+output secret warnings, all-packages and all-target builds, read-only planning,
+flat dist exports, no-op rebuilds, target-specific rebuilds, and failed build
+cleanup. It also verifies that `generate` is gone and no generated build files
+are produced.
 
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,
 environment-supplied `KLEPKG_FILE` re-copying without checksum verification,
-ignoring committed `KLEPKG_FILE`, dispatch, and
-`bundle:build`/`bundle:dist`/`bundle:clean` without requiring Podman; the real-binary wrapper smoke test follows the same
-`KLEPKG_E2E=1` gating. The end-to-end fixture is skipped unless `KLEPKG_E2E=1`
+ignoring committed `KLEPKG_FILE`, and direct command/argument pass-through to
+the tool; the real-binary wrapper smoke test follows the same `KLEPKG_E2E=1`
+gating. The end-to-end fixture is skipped unless `KLEPKG_E2E=1`
 is set, and fails fast when `KLEPKG_BIN` or a required host tool is missing.
 
 ## Release

@@ -25,7 +25,7 @@ const (
 
 // Bundle is the fully decoded bundle-level configuration used by the resolver.
 // It intentionally contains no package data; package loading lives in the
-// resolve package so check and generate share a single loader.
+// resolve package so check, plan, and build share a single loader.
 type Bundle struct {
 	Root string
 

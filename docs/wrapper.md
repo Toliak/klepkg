@@ -3,28 +3,18 @@
 The canonical bundle entry point is `wrapper/klepkgw`; each bundle carries a
 checked-in copy and a shell-compatible `klepkgw.conf` with version, release
 URL, and per-architecture SHA-256 pins. All fixed runtime state lives under the
-ignored `.klepkg/` root. The wrapper lazily downloads the static tool to
-`.klepkg/tool/klepkg` for any `klepkg:*` command and dispatches `bundle:*`
-actions separately: `bundle:build` and `bundle:dist` run
-`.klepkg/generated/Makefile`, and `bundle:clean` delegates removal of configured
-build/out/dist roots to `.klepkg/generated/klepkg-build.sh` before removing
-`.klepkg/generated/`. For
-downloads it verifies the asset against the per-architecture SHA-256 pins
-before execution and caches a matching `.klepkg/tool/klepkg` without network
-access.
+ignored `.klepkg/` root.
 
-No `klepkg` command installs or updates the wrapper. `bundle:*` commands never
-download or require `klepkg`.
+The wrapper has one responsibility: lazily acquire and verify the pinned static
+tool at `.klepkg/tool/klepkg`, then execute it with the original command and
+arguments from the bundle root. Every command, including `build`, `dist`,
+`clean`, and `plan`, uses this same pass-through path. Downloads are verified
+against the per-architecture SHA-256 pins before execution; a matching cached
+tool is reused without network access.
 
-## Bundle actions
-
-`bundle:build` and `bundle:dist` require `.klepkg/generated/Makefile` and GNU
-Make. `bundle:clean` requires only a POSIX shell and coreutils; when the
-generated helper exists it removes the build, output, and dist directories
-recorded at generation time, then the wrapper removes `.klepkg/generated/`
-while preserving `.klepkg/tool/`, `.klepkg/secrets/`, and `.klepkg/repos/`. If
-the helper is absent, the wrapper removes generated files only and warns that
-configured build/out/dist directories could not be discovered.
+There are no bundle-specific wrapper actions, generated Makefiles, generated
+shell helpers, or generated build files. No `klepkg` command installs or updates
+the wrapper.
 
 ## `klepkgw.conf`
 
@@ -61,7 +51,7 @@ checkout and point `KLEPKG_FILE` at it:
 
 ```sh
 make -C ../klepkg build
-KLEPKG_FILE="$PWD/../klepkg/dist/klepkg" ./klepkgw klepkg:init --update
+KLEPKG_FILE="$PWD/../klepkg/dist/klepkg" ./klepkgw init --update
 ```
 
 ## Testing a pinned download
@@ -75,7 +65,7 @@ cp ../klepkg/dist/klepkg ../klepkg/dist/klepkg-test1-linux-amd64
 KLEPKG_VERSION=test1 \
 KLEPKG_BASE_URL=http://127.0.0.1:8000 \
 KLEPKG_SHA256_AMD64=<sha256> \
-  ./klepkgw klepkg:init --update
+  ./klepkgw init --update
 ```
 
 The asset name is looked up directly beneath the base URL. Wrapper tests live

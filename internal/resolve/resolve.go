@@ -104,6 +104,7 @@ func (r *resolver) build() (*model.Plan, error) {
 		distDir = layout.DefaultDistDir
 	}
 	return &model.Plan{
+		Root:             r.bundle.Root,
 		DefaultTarget:    r.bundle.Config.DefaultTarget,
 		BuildDir:         buildDir,
 		OutDir:           outDir,

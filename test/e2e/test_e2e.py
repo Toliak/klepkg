@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 TIMEOUT_SECONDS = 1800
-MAKE = "make"
 GENERATED = ".klepkg/generated"
 BUILD = "work/build"
 OUT = "artifacts"
@@ -47,12 +46,6 @@ def run(
             f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
         )
     return completed
-
-
-def make(
-    root: Path, *args: str, check: bool = True
-) -> subprocess.CompletedProcess[str]:
-    return run(root, [MAKE, "-f", f"{GENERATED}/Makefile", *args], check=check)
 
 
 def read_text(path: Path) -> str:
@@ -131,48 +124,30 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert "OCI archive" in checked.stderr, checked.stderr
     assert "secret-app" not in checked.stderr, checked.stderr
 
-    generated = root / GENERATED / "Makefile"
-    helper = root / GENERATED / "klepkg-build.sh"
-    generated_result = run(root, [str(klepkg_bin), "generate"])
-    assert 'image package "secret-image"' in generated_result.stderr, (
-        generated_result.stderr
-    )
-    first = generated.read_bytes()
-    first_helper = helper.read_bytes()
-    run(root, [str(klepkg_bin), "generate"])
-    second = generated.read_bytes()
-    second_helper = helper.read_bytes()
-    assert first == second, "generation is not deterministic"
-    assert first_helper == second_helper, "helper generation is not deterministic"
-    assert b"--build-context" in first_helper
-    assert b"--output" in first_helper
-    assert b"--arg 'LABEL=fixture-label'" in first
-    assert b"--arg 'MARKER=composed-parent'" in first
-    assert b"--arg 'LABEL=middle-label'" in first
-    assert b"--arg 'FORMATTED=fixture-label-formatted'" in first
-    assert b"--arg 'CUSTOM_CHOICE=raw-custom'" in first
-    assert b"--secret 'TOKEN' '.klepkg/secrets/secret-app/TOKEN' 'false'" in first
-    assert b"--secret 'TOKEN' '.klepkg/secrets/secret-image/TOKEN' 'false'" in first
-    assert b".klepkg/secrets/secret-app/TOKEN" in first
-    assert b"--arg 'TOKEN=" not in first
-    assert b"--work 'work/build/linux-amd64/alpine-amd64/base'" in first
-    assert b"--out 'artifacts/linux-amd64/alpine-amd64/base'" in first
-    assert b"configured_build_dir='work/build'" in first_helper
-    assert b"configured_out_dir='artifacts'" in first_helper
-    assert b"configured_dist_dir='dist'" in first_helper
-    assert b"--manifest-version '1.0.0'" in first
-    assert b"--manifest-revision '1'" in first
-    assert b"klepkg_secrets" in first_helper
-    assert b"--no-cache" not in first + first_helper
-    assert b"--omit-history" not in first + first_helper
-    assert secret_value.encode() not in first + first_helper
-    assert image_secret_value.encode() not in first + first_helper
-    assert b"podman cp" not in first + first_helper
-    assert b"zstd" not in first_helper
-    assert b"tar --sort" not in first_helper
-    assert not (root / BUILD).exists(), "generate created build state"
+    plan_result = run(root, [str(klepkg_bin), "plan"])
+    assert 'image package "secret-image"' in plan_result.stderr, plan_result.stderr
+    assert "node " in plan_result.stdout, plan_result.stdout
+    assert "--build-context deps_" in plan_result.stdout
+    assert "--output type=local,dest=" in plan_result.stdout
+    assert "--build-arg LABEL=fixture-label" in plan_result.stdout
+    assert "--build-arg MARKER=composed-parent" in plan_result.stdout
+    assert "--build-arg LABEL=middle-label" in plan_result.stdout
+    assert "--build-arg FORMATTED=fixture-label-formatted" in plan_result.stdout
+    assert "--build-arg CUSTOM_CHOICE=raw-custom" in plan_result.stdout
+    assert "klepkg_secrets=" in plan_result.stdout
+    assert "TOKEN" in plan_result.stdout
+    assert "--build-arg TOKEN=" not in plan_result.stdout
+    assert secret_value not in plan_result.stdout + plan_result.stderr
+    assert image_secret_value not in plan_result.stdout + plan_result.stderr
+    assert not (root / BUILD).exists(), "plan created build state"
+    assert not (root / GENERATED).exists(), "plan wrote generated build files"
+    removed = run(root, [str(klepkg_bin), "generate"], check=False)
+    assert removed.returncode != 0
+    assert "unknown command" in removed.stderr
 
-    initial_build = make(root, "-j", "2")
+    initial_build = run(
+        root, [str(klepkg_bin), "build", "--target", "all", "--jobs", "2"]
+    )
     assert "warning: image package secret-image" in initial_build.stderr, (
         initial_build.stderr
     )
@@ -238,7 +213,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         app_file = root / OUT / f"{slug}/alpine-amd64/app/data/app-{arch}.txt"
         assert read_text(app_file) == f"app middle note {label}\n", f"{label} app"
 
-    dist = make(root, "dist")
+    dist = run(root, [str(klepkg_bin), "dist"])
     assert dist.returncode == 0, dist.stderr
     for name, content in {
         "app-1.0.0-amd64.txt": "app middle note linux/amd64\n",
@@ -252,43 +227,73 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
             assert read_text(path) == content
     assert not (root / "dist" / "app-1.0.0-arm64.txt").exists()
 
-    make(root, "dist", "TARGET=all")
+    run(root, [str(klepkg_bin), "dist", "--target", "all"])
     assert (root / "dist" / "app-1.0.0-amd64.txt").is_file()
     assert (root / "dist" / "app-1.0.0-arm64.txt").is_file()
     assert (root / "dist" / "base-1.0.0-arm64-seed.txt").is_file()
     assert (root / "dist" / "secret-image-1.0.0.oci.tar").is_file()
-    unknown = make(root, "dist", "TARGET=linux/mips64", check=False)
+    unknown = run(
+        root, [str(klepkg_bin), "dist", "--target", "linux/mips64"], check=False
+    )
     assert unknown.returncode != 0 and "unknown target" in unknown.stderr
 
     stamps = stamp_times(root)
     time.sleep(0.05)
-    make(root)
+    run(root, [str(klepkg_bin), "build"])
     assert stamp_times(root) == stamps, "no-op build modified one or more stamps"
-    make(root, "build")
-    make(root, "build", "TARGET=all")
-    make(
+    run(root, [str(klepkg_bin), "build", "--target", "all"])
+    run(
         root,
-        "build",
-        "PACKAGE=derived-app",
-        "TARGET=linux/amd64",
-        "BUILD_ENVIRONMENT=derived-amd64",
+        [
+            str(klepkg_bin),
+            "build",
+            "--package",
+            "derived-app",
+            "--target",
+            "linux/amd64",
+            "--build-environment",
+            "derived-amd64",
+        ],
     )
-    make(
+    run(
         root,
-        "build",
-        "PACKAGE=derived-app",
-        "TARGET=all",
-        "BUILD_ENVIRONMENT=derived-amd64",
+        [
+            str(klepkg_bin),
+            "build",
+            "--package",
+            "derived-app",
+            "--target",
+            "all",
+            "--build-environment",
+            "derived-amd64",
+        ],
     )
     assert stamp_times(root) == stamps, "all-packages build modified stamps"
-    unknown = make(root, "build", "PACKAGE=missing", "TARGET=linux/amd64", check=False)
-    assert unknown.returncode != 0 and "unknown package/target" in unknown.stderr
-    disallowed = make(
+    unknown = run(
         root,
-        "build",
-        "PACKAGE=derived-app",
-        "TARGET=linux/amd64",
-        "BUILD_ENVIRONMENT=alpine-amd64",
+        [
+            str(klepkg_bin),
+            "build",
+            "--package",
+            "missing",
+            "--target",
+            "linux/amd64",
+        ],
+        check=False,
+    )
+    assert unknown.returncode != 0 and "unknown package/target" in unknown.stderr
+    disallowed = run(
+        root,
+        [
+            str(klepkg_bin),
+            "build",
+            "--package",
+            "derived-app",
+            "--target",
+            "linux/amd64",
+            "--build-environment",
+            "alpine-amd64",
+        ],
         check=False,
     )
     assert disallowed.returncode != 0, disallowed.stderr
@@ -297,7 +302,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     secret_change_before = stamp_times(root)
     new_secret = "longer-secret"
     secret_app_path.write_text(new_secret)
-    secret_change_result = make(root, "-j", "2")
+    secret_change_result = run(root, [str(klepkg_bin), "build", "--jobs", "2"])
     assert new_secret not in secret_change_result.stdout + secret_change_result.stderr
     secret_change_after = stamp_times(root)
     assert_changed(
@@ -325,7 +330,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     middle_a = root / "packages/middle/target-a.Containerfile"
     changed_ns = stamps["linux-amd64/alpine-amd64/middle"] + 1_000_000
     os.utime(middle_a, ns=(changed_ns, changed_ns))
-    make(root, "-j", "2")
+    run(root, [str(klepkg_bin), "build", "--jobs", "2"])
     after_touch = stamp_times(root)
     assert_unchanged(
         stamps,
@@ -335,7 +340,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     )
 
     middle_a.write_text(middle_a.read_text() + "\n# changed\n")
-    make(root, "-j", "2")
+    run(root, [str(klepkg_bin), "build", "--jobs", "2"])
     after = stamp_times(root)
     assert_changed(
         after_touch,
@@ -356,7 +361,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     base_containerfile = root / "packages/image-base/Containerfile"
     base_changed_ns = after["linux-amd64/alpine-amd64/image-base"] + 1_000_000
     os.utime(base_containerfile, ns=(base_changed_ns, base_changed_ns))
-    make(root, "-j", "2")
+    run(root, [str(klepkg_bin), "build", "--jobs", "2"])
     after_base_touch = stamp_times(root)
     assert_unchanged(
         after,
@@ -366,7 +371,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     )
 
     base_containerfile.write_text(base_containerfile.read_text() + "\n# changed\n")
-    make(root, "-j", "2")
+    run(root, [str(klepkg_bin), "build", "--jobs", "2"])
     after_base = stamp_times(root)
     assert_changed(
         after_base_touch,
@@ -389,7 +394,7 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     archive_before = base_archive.read_bytes()
     time.sleep(1.1)
     base_archive.write_bytes(b"damaged")
-    make(root, "-j", "2")
+    run(root, [str(klepkg_bin), "build", "--jobs", "2"])
     after_base_repair = stamp_times(root)
     assert_changed(
         after_base,
@@ -413,7 +418,20 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     app_a = root / "packages/app/target-a.Containerfile"
     original = app_a.read_text()
     app_a.write_text(original + "\nRUN false\n")
-    failed = make(root, f"{BUILD}/linux-amd64/alpine-amd64/app/.stamp", check=False)
+    failed = run(
+        root,
+        [
+            str(klepkg_bin),
+            "build",
+            "--package",
+            "app",
+            "--target",
+            "linux/amd64",
+            "--jobs",
+            "2",
+        ],
+        check=False,
+    )
     assert failed.returncode != 0, (
         "failing build unexpectedly succeeded\n"
         f"stdout:\n{failed.stdout}\nstderr:\n{failed.stderr}"
@@ -444,7 +462,20 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
         "RUN rm -rf /out/amd64\nFROM scratch AS artifact",
     )
     app_a.write_text(broken)
-    missing = make(root, f"{BUILD}/linux-amd64/alpine-amd64/app/.stamp", check=False)
+    missing = run(
+        root,
+        [
+            str(klepkg_bin),
+            "build",
+            "--package",
+            "app",
+            "--target",
+            "linux/amd64",
+            "--jobs",
+            "2",
+        ],
+        check=False,
+    )
     assert missing.returncode != 0, "missing declared output unexpectedly succeeded"
     assert "missing declared output: data" in missing.stderr, missing.stderr
     assert not (root / f"{BUILD}/linux-amd64/alpine-amd64/app/.stamp").exists(), (
@@ -455,11 +486,22 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     )
     app_a.write_text(original)
 
-    make(root, f"{BUILD}/linux-amd64/alpine-amd64/app/.stamp")
+    run(
+        root,
+        [
+            str(klepkg_bin),
+            "build",
+            "--package",
+            "app",
+            "--target",
+            "linux/amd64",
+        ],
+    )
 
-    clean = run(root, ["sh", f"{GENERATED}/klepkg-build.sh", "clean"])
+    clean = run(root, [str(klepkg_bin), "clean"])
     assert clean.returncode == 0, clean.stderr
     assert not (root / BUILD).exists()
     assert not (root / OUT).exists()
     assert not (root / "dist").exists()
-    assert (root / GENERATED / "Makefile").is_file()
+    assert not (root / GENERATED).exists()
+    assert secret_app_path.is_file(), "clean removed the secret store"

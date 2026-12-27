@@ -23,13 +23,15 @@ usage() {
   printf '%s\n' \
     'Usage: ./klepkgw <command> [arguments]' \
     '' \
-    'Commands:' \
-    '  klepkg:<command>              Run klepkg; the tool is acquired lazily' \
-    '  bundle:build [PACKAGE=<name>] [TARGET=<name>] [BUILD_ENVIRONMENT=<name>]' \
-    '                                Build selected package(s) through .klepkg/generated/Makefile' \
-    '  bundle:dist [TARGET=<name>]    Export selected target artifacts into the flat dist directory' \
-    '  bundle:clean                  Remove configured build/out/dist and generated outputs' \
-    '  help                          Show this help'
+    'All arguments are passed directly to klepkg. The tool is acquired lazily.' \
+    'Examples:' \
+    '  ./klepkgw init --update' \
+    '  ./klepkgw configure --defaults' \
+    '  ./klepkgw check' \
+    '  ./klepkgw plan --target linux/arm64' \
+    '  ./klepkgw build --package pinp --target linux/arm64' \
+    '  ./klepkgw dist --target all' \
+    '  ./klepkgw clean'
 }
 
 verify_sha() {
@@ -105,43 +107,6 @@ if [ "$#" -eq 0 ]; then
   exit 0
 fi
 
-command=$1
-shift
-case $command in
-  help|--help|-h)
-    usage
-    ;;
-  klepkg:*)
-    tool_command=${command#klepkg:}
-    [ -n "$tool_command" ] || die "missing command after 'klepkg:'"
-    ensure_tool
-    cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
-    exec "$tool" "$tool_command" "$@"
-    ;;
-  bundle:build)
-    [ -f "$state_dir/generated/Makefile" ] || die ".klepkg/generated/Makefile is missing; run './klepkgw klepkg:generate' first"
-    command -v make >/dev/null 2>&1 || die "make is required for bundle:build"
-    cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
-    exec make -f .klepkg/generated/Makefile build "$@"
-    ;;
-  bundle:dist)
-    [ -f "$state_dir/generated/Makefile" ] || die ".klepkg/generated/Makefile is missing; run './klepkgw klepkg:generate' first"
-    command -v make >/dev/null 2>&1 || die "make is required for bundle:dist"
-    cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
-    exec make -f .klepkg/generated/Makefile dist "$@"
-    ;;
-  bundle:clean)
-    cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
-    if [ -f "$state_dir/generated/klepkg-build.sh" ]; then
-      sh "$state_dir/generated/klepkg-build.sh" clean
-    else
-      printf '%s\n' "klepkgw: configured build/out/dist directories cannot be discovered without .klepkg/generated/klepkg-build.sh; removing generated files only" >&2
-    fi
-    rm -rf "$state_dir/generated"
-    ;;
-  *)
-    printf 'klepkgw: unknown command %s\n' "$command" >&2
-    usage >&2
-    exit 2
-    ;;
-esac
+ensure_tool
+cd "$bundle_dir" || die "cannot enter bundle directory: $bundle_dir"
+exec "$tool" "$@"

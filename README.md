@@ -1,9 +1,8 @@
 # klepkg
 
 `klepkg` is a container-native build and packaging tool. It validates a bundle,
-resolves packages across build targets, and generates a deterministic Makefile
-that builds named artifacts with Podman. Package recipes do not depend on a
-distribution's native packaging format.
+resolves packages across build targets, and builds named artifacts with Podman.
+Package recipes do not depend on a distribution's native packaging format.
 
 The name comes from *kleptomania* — an irresistible urge to take things — but
 with a packaging twist: when you see a tool, library, source tree, or data file,
@@ -17,16 +16,18 @@ Run these on the host from a bundle root, or pass `--root <dir>`:
 klepkg init [--update]          # materialize repositories and write the lock
 klepkg configure [--defaults]   # collect environment values
 klepkg check                    # validate offline; no writes or Podman
-klepkg generate                 # validate and write .klepkg/generated Makefile + helper
+klepkg plan [--package <name>] [--target <platform|all>]  # inspect without executing
+klepkg build [--package <name>] [--target <platform|all>] [--jobs <n>]
+klepkg dist [--target <platform|all>]
+klepkg clean
 klepkg schema [bundle|info|arg|bundle-config]  # print an embedded JSON Schema to stdout
 klepkg --version
 ```
 
-A bundle exposes the same workflow through `./klepkgw`, using
-`./klepkgw klepkg:<command>` for tool commands and
-`./klepkgw bundle:build`/`bundle:dist`/`bundle:clean` for build and export actions. The wrapper lazily
-acquires the pinned `klepkg` binary when needed; `bundle:*` actions never
-download it.
+A bundle exposes the same workflow through `./klepkgw`, which passes every
+command and argument directly to the tool. The wrapper lazily acquires the
+pinned `klepkg` binary when needed; there are no bundle-specific wrapper
+commands.
 
 ## Documentation
 
@@ -47,8 +48,9 @@ download it.
 ## Development
 
 Requirements: Go (see `go.mod`), a POSIX shell, coreutils, `sha256sum`, `curl`
-or `wget`, Make, local Podman supporting `--build-context` and `--output`, and
-for the end-to-end suite `uv` with Python 3.13.
+or `wget`, local Podman supporting `--build-context` and `--output`, and for the
+end-to-end suite `uv` with Python 3.13. GNU Make is only used by this
+repository's own development Makefile, not by bundles or builds.
 
 ```sh
 make build    # static host binary at dist/klepkg

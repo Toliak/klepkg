@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "testdata" / "bundle"
-REQUIRED_TOOLS = ("make", "podman", "sha256sum")
+REQUIRED_TOOLS = ("podman", "sha256sum")
 
 
 @pytest.fixture(scope="session")

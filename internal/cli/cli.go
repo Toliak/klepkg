@@ -1,16 +1,15 @@
 package cli
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
+	"github.com/toliak/klepkg/internal/build"
 	"github.com/toliak/klepkg/internal/configure"
-	"github.com/toliak/klepkg/internal/generate"
 	"github.com/toliak/klepkg/internal/initpkg"
-	"github.com/toliak/klepkg/internal/layout"
 	"github.com/toliak/klepkg/internal/resolve"
 	"github.com/toliak/klepkg/internal/schema"
 )
@@ -22,9 +21,10 @@ const (
 )
 
 type Runner struct {
-	Stdout io.Writer
-	Stderr io.Writer
-	Stdin  io.Reader
+	Context context.Context
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Stdin   io.Reader
 	// Version is set by the main package through -ldflags.
 	Version string
 }
@@ -51,8 +51,14 @@ func (r Runner) Run(args []string) int {
 		return r.runConfigure(args[1:])
 	case "check":
 		return r.runCheck(args[1:])
-	case "generate":
-		return r.runGenerate(args[1:])
+	case "build":
+		return r.runBuild(args[1:])
+	case "dist":
+		return r.runDist(args[1:])
+	case "clean":
+		return r.runClean(args[1:])
+	case "plan":
+		return r.runPlan(args[1:])
 	case "schema":
 		return r.runSchema(args[1:])
 	case "--version", "version":
@@ -75,7 +81,10 @@ Commands:
   init        Materialize repositories and write the lock
   configure   Collect environment values
   check       Validate the bundle without writing
-  generate    Validate and write .klepkg/generated/Makefile
+  plan        Show the resolved build plan without executing it
+  build       Build selected packages
+  dist        Build and export artifacts into the flat distribution directory
+  clean       Remove build, output, distribution, and legacy generated files
   schema [bundle|info|arg|bundle-config]  Print an embedded JSON Schema to stdout`)
 }
 
@@ -165,27 +174,118 @@ func (r Runner) runCheck(args []string) int {
 	return ExitOK
 }
 
-func (r Runner) runGenerate(args []string) int {
-	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
+func (r Runner) buildContext() context.Context {
+	if r.Context == nil {
+		return context.Background()
+	}
+	return r.Context
+}
+
+func (r Runner) executor() build.Executor {
+	return build.Executor{
+		Context: r.buildContext(),
+		Stdout:  r.Stdout,
+		Stderr:  r.Stderr,
+	}
+}
+
+type selectionFlags struct {
+	root   *string
+	pkg    *string
+	target *string
+	env    *string
+	jobs   *int
+}
+
+func addSelectionFlags(fs *flag.FlagSet, withPackage bool) selectionFlags {
+	flags := selectionFlags{
+		root:   fs.String("root", ".", "bundle root"),
+		target: fs.String("target", "", "artifact target (default bundle default_target; all for every target)"),
+		env:    fs.String("build-environment", "", "explicit build environment"),
+		jobs:   fs.Int("jobs", 0, "maximum parallel builds (default available CPUs)"),
+	}
+	if withPackage {
+		flags.pkg = fs.String("package", "", "local package name (default all packages)")
+	}
+	return flags
+}
+
+func (f selectionFlags) options() build.Options {
+	opts := build.Options{
+		Target:           *f.target,
+		BuildEnvironment: *f.env,
+		Jobs:             *f.jobs,
+	}
+	if f.pkg != nil {
+		opts.Package = *f.pkg
+	}
+	return opts
+}
+
+func (r Runner) runPlan(args []string) int {
+	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	fs.SetOutput(r.Stderr)
-	root := fs.String("root", ".", "bundle root")
-	output := fs.String("output", "", "output path (default .klepkg/generated/Makefile)")
+	flags := addSelectionFlags(fs, true)
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
-	plan, err := resolve.LoadPlan(*root)
+	plan, err := resolve.LoadPlan(*flags.root)
 	if err != nil {
 		return r.fail(err)
 	}
 	r.printWarnings(plan.Warnings)
-	path := *output
-	if path == "" {
-		path = filepath.Join(layout.GeneratedDir(*root), "Makefile")
-	}
-	if err := generate.Generate(plan, path); err != nil {
+	if err := r.executor().Plan(plan, flags.options()); err != nil {
 		return r.fail(err)
 	}
-	fmt.Fprintf(r.Stdout, "generated %s\n", path)
+	return ExitOK
+}
+
+func (r Runner) runBuild(args []string) int {
+	fs := flag.NewFlagSet("build", flag.ContinueOnError)
+	fs.SetOutput(r.Stderr)
+	flags := addSelectionFlags(fs, true)
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	plan, err := resolve.LoadPlan(*flags.root)
+	if err != nil {
+		return r.fail(err)
+	}
+	r.printWarnings(plan.Warnings)
+	if err := r.executor().Build(plan, flags.options()); err != nil {
+		return r.fail(err)
+	}
+	return ExitOK
+}
+
+func (r Runner) runDist(args []string) int {
+	fs := flag.NewFlagSet("dist", flag.ContinueOnError)
+	fs.SetOutput(r.Stderr)
+	flags := addSelectionFlags(fs, false)
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	plan, err := resolve.LoadPlan(*flags.root)
+	if err != nil {
+		return r.fail(err)
+	}
+	r.printWarnings(plan.Warnings)
+	if err := r.executor().Dist(plan, flags.options()); err != nil {
+		return r.fail(err)
+	}
+	return ExitOK
+}
+
+func (r Runner) runClean(args []string) int {
+	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
+	fs.SetOutput(r.Stderr)
+	root := fs.String("root", ".", "bundle root")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if err := build.Clean(*root); err != nil {
+		return r.fail(err)
+	}
 	return ExitOK
 }
 

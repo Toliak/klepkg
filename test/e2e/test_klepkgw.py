@@ -139,7 +139,7 @@ def test_klepkg_command_lazily_downloads_and_forwards(tmp_path: Path) -> None:
         bundle = make_bundle(tmp_path, base_url, digest)
         assert not (bundle / ".klepkg" / "tool").exists()
 
-        first = run_wrapper(bundle, "klepkg:check", "arg with space", "--flag")
+        first = run_wrapper(bundle, "check", "arg with space", "--flag")
         assert first.returncode == 0, first.stderr
         assert "arg=arg with space" in first.stdout
         assert "arg=--flag" in first.stdout
@@ -150,7 +150,7 @@ def test_klepkg_command_lazily_downloads_and_forwards(tmp_path: Path) -> None:
         assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest
 
         asset.unlink()
-        second = run_wrapper(bundle, "klepkg:check", "arg with space", "--flag")
+        second = run_wrapper(bundle, "check", "arg with space", "--flag")
         assert second.returncode == 0, second.stderr
         assert "Downloading" not in second.stdout
         assert "arg=arg with space" in second.stdout
@@ -158,7 +158,7 @@ def test_klepkg_command_lazily_downloads_and_forwards(tmp_path: Path) -> None:
 
         nested = bundle / "nested"
         nested.mkdir()
-        from_subdirectory = run_wrapper(bundle, "klepkg:check", cwd=nested)
+        from_subdirectory = run_wrapper(bundle, "check", cwd=nested)
         assert from_subdirectory.returncode == 0, from_subdirectory.stderr
         assert f"cwd={bundle}" in from_subdirectory.stdout
 
@@ -189,7 +189,7 @@ def test_downloader_preference(
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", digest)
     result = run_wrapper(
         bundle,
-        "klepkg:check",
+        "check",
         env={
             "PATH": str(bin_dir),
             "FAKE_SOURCE": str(asset),
@@ -211,7 +211,7 @@ def test_missing_downloader_fails(tmp_path: Path) -> None:
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", digest)
     result = run_wrapper(
         bundle,
-        "klepkg:check",
+        "check",
         env={"PATH": str(bin_dir)},
     )
 
@@ -226,7 +226,7 @@ def test_missing_asset_fails_without_installing(tmp_path: Path) -> None:
 
     with serve(http_root) as base_url:
         bundle = make_bundle(tmp_path, base_url, "0" * 64)
-        result = run_wrapper(bundle, "klepkg:check")
+        result = run_wrapper(bundle, "check")
 
     assert result.returncode != 0
     assert "failed to download" in result.stderr
@@ -247,7 +247,7 @@ def test_environment_overrides_wrapper_config(tmp_path: Path) -> None:
         bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
         result = run_wrapper(
             bundle,
-            "klepkg:check",
+            "check",
             env={
                 "KLEPKG_BASE_URL": base_url,
                 "KLEPKG_SHA256_AMD64": digest,
@@ -270,20 +270,20 @@ def test_klepkg_file_recopies_and_needs_no_download_prerequisites(
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
     env = {"KLEPKG_FILE": str(source), "PATH": str(bin_dir)}
 
-    first = run_wrapper(bundle, "klepkg:check", env=env)
+    first = run_wrapper(bundle, "check", env=env)
     assert first.returncode == 0, first.stderr
     assert "version=one\n" in first.stdout
     installed = bundle / ".klepkg" / "tool" / "klepkg"
     assert installed.stat().st_mode & 0o111
 
     source.write_text("#!/bin/sh\nprintf 'version=two\\n'\n")
-    second = run_wrapper(bundle, "klepkg:check", env=env)
+    second = run_wrapper(bundle, "check", env=env)
     assert second.returncode == 0, second.stderr
     assert "version=two\n" in second.stdout
     assert installed.read_text() == "#!/bin/sh\nprintf 'version=two\\n'\n"
 
     source.unlink()
-    third = run_wrapper(bundle, "klepkg:check", env=env)
+    third = run_wrapper(bundle, "check", env=env)
     assert third.returncode != 0
     assert "KLEPKG_FILE is not a regular file" in third.stderr
     assert "version=two" not in third.stdout
@@ -297,7 +297,7 @@ def test_klepkg_file_overrides_base_url(tmp_path: Path) -> None:
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
     result = run_wrapper(
         bundle,
-        "klepkg:check",
+        "check",
         env={
             "KLEPKG_FILE": str(source),
             "KLEPKG_BASE_URL": "http://127.0.0.1:1",
@@ -312,7 +312,7 @@ def test_missing_klepkg_file_fails_without_installing(tmp_path: Path) -> None:
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
     result = run_wrapper(
         bundle,
-        "klepkg:check",
+        "check",
         env={"KLEPKG_FILE": str(tmp_path / "missing")},
     )
 
@@ -335,7 +335,7 @@ def test_committed_klepkg_file_is_ignored(tmp_path: Path) -> None:
         bundle = make_bundle(tmp_path, base_url, digest)
         with (bundle / "klepkgw.conf").open("a") as conf:
             conf.write(f"KLEPKG_FILE=${{KLEPKG_FILE:-{source}}}\n")
-        result = run_wrapper(bundle, "klepkg:check")
+        result = run_wrapper(bundle, "check")
 
     assert result.returncode == 0, result.stderr
     assert "from-file" not in result.stdout
@@ -357,7 +357,7 @@ def test_bad_downloaded_hash_does_not_install(tmp_path: Path) -> None:
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
     result = run_wrapper(
         bundle,
-        "klepkg:check",
+        "check",
         env={
             "PATH": str(bin_dir),
             "FAKE_SOURCE": str(asset),
@@ -381,7 +381,7 @@ def test_unsupported_architecture_fails(tmp_path: Path) -> None:
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
     result = run_wrapper(
         bundle,
-        "klepkg:check",
+        "check",
         env={"PATH": str(bin_dir)},
     )
 
@@ -400,142 +400,63 @@ def test_existing_tool_mismatch_is_replaced(tmp_path: Path) -> None:
 
     with serve(http_root) as base_url:
         bundle = make_bundle(tmp_path, base_url, digest)
-        first = run_wrapper(bundle, "klepkg:check")
+        first = run_wrapper(bundle, "check")
         assert first.returncode == 0, first.stderr
 
         installed = bundle / ".klepkg" / "tool" / "klepkg"
         installed.write_text("not the tool\n")
         installed.chmod(0o755)
-        second = run_wrapper(bundle, "klepkg:check")
+        second = run_wrapper(bundle, "check")
         assert second.returncode == 0, second.stderr
         assert hashlib.sha256(installed.read_bytes()).hexdigest() == digest
 
 
-def test_bundle_build_delegates_without_tool(tmp_path: Path) -> None:
+def test_wrapper_forwards_commands_and_arguments(tmp_path: Path) -> None:
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
-    (bundle / ".klepkg" / "generated").mkdir(parents=True)
-    (bundle / ".klepkg" / "generated" / "Makefile").write_text("all:\n")
+    fake_tool = tmp_path / "fake-klepkg"
+    fake_tool.write_bytes(FAKE_TOOL)
+    fake_tool.chmod(0o755)
 
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "make.log"
-    fake_make = bin_dir / "make"
-    fake_make.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" > "$MAKE_LOG"\n')
-    fake_make.chmod(0o755)
-
-    result = run_wrapper(
+    first = run_wrapper(
         bundle,
-        "bundle:build",
-        "PACKAGE=pinp",
-        "TARGET=debian",
-        env={"PATH": str(bin_dir), "MAKE_LOG": str(log)},
+        "build",
+        "--package",
+        "pinp",
+        "--target",
+        "linux/arm64",
+        "--jobs",
+        "2",
+        env={"KLEPKG_FILE": str(fake_tool)},
     )
+    assert first.returncode == 0, first.stderr
+    assert "arg=build" in first.stdout
+    assert "arg=--package" in first.stdout
+    assert "arg=pinp" in first.stdout
+    assert "arg=--target" in first.stdout
+    assert "arg=linux/arm64" in first.stdout
+    assert "arg=--jobs" in first.stdout
+    assert "arg=2" in first.stdout
+    assert f"cwd={bundle}" in first.stdout
+    assert not (bundle / ".klepkg" / "generated").exists()
 
-    assert result.returncode == 0, result.stderr
-    assert (
-        log.read_text().strip()
-        == "-f .klepkg/generated/Makefile build PACKAGE=pinp TARGET=debian"
-    )
-    assert not (bundle / ".klepkg" / "tool").exists()
-
-    log.unlink()
-    result = run_wrapper(
+    second = run_wrapper(
         bundle,
-        "bundle:build",
-        env={"PATH": str(bin_dir), "MAKE_LOG": str(log)},
+        "clean",
+        env={"KLEPKG_FILE": str(fake_tool)},
     )
-    assert result.returncode == 0, result.stderr
-    assert log.read_text().strip() == "-f .klepkg/generated/Makefile build"
-    assert not (bundle / ".klepkg" / "tool").exists()
+    assert second.returncode == 0, second.stderr
+    assert "arg=clean" in second.stdout
+    assert not (bundle / ".klepkg" / "generated").exists()
 
 
-def test_bundle_dist_delegates_without_tool(tmp_path: Path) -> None:
-    bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
-    (bundle / ".klepkg" / "generated").mkdir(parents=True)
-    (bundle / ".klepkg" / "generated" / "Makefile").write_text("all:\n")
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "make.log"
-    fake_make = bin_dir / "make"
-    fake_make.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" > "$MAKE_LOG"\n')
-    fake_make.chmod(0o755)
-
-    result = run_wrapper(
-        bundle,
-        "bundle:dist",
-        "TARGET=linux/arm64",
-        env={"PATH": str(bin_dir), "MAKE_LOG": str(log)},
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert (
-        log.read_text().strip()
-        == "-f .klepkg/generated/Makefile dist TARGET=linux/arm64"
-    )
-    assert not (bundle / ".klepkg" / "tool").exists()
-
-
-def test_bundle_build_requires_generated_makefile(tmp_path: Path) -> None:
-    bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
-    result = run_wrapper(bundle, "bundle:build", "PACKAGE=pinp")
-
-    assert result.returncode != 0
-    assert ".klepkg/generated/Makefile is missing" in result.stderr
-    assert not (bundle / ".klepkg" / "tool").exists()
-
-
-def test_bundle_clean_removes_outputs_without_tool(tmp_path: Path) -> None:
-    bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
-    state = bundle / ".klepkg"
-    generated = state / "generated"
-    generated.mkdir(parents=True)
-    (generated / "Makefile").write_text("all:\n")
-    helper = generated / "klepkg-build.sh"
-    log = tmp_path / "clean.log"
-    helper.write_text(
-        "#!/bin/sh\n"
-        'printf \'%s %s\\n\' "$PWD" "$*" > "$CLEAN_LOG"\n'
-        "rm -rf custom-build custom-out\n"
-    )
-    (bundle / "custom-build").mkdir()
-    (bundle / "custom-build" / "file").write_text("x")
-    (bundle / "custom-out").mkdir()
-    (bundle / "custom-out" / "file").write_text("x")
-    (state / "tool").mkdir(parents=True)
-    (state / "tool" / "marker").write_text("x")
-    (state / "secrets").mkdir()
-    (state / "secrets" / "marker").write_text("x")
-    (state / "repos").mkdir()
-    (state / "repos" / "marker").write_text("x")
-
-    result = run_wrapper(bundle, "bundle:clean", env={"CLEAN_LOG": str(log)})
-
-    assert result.returncode == 0, result.stderr
-    assert log.read_text().strip() == f"{bundle} clean"
-    assert not generated.exists()
-    assert not (bundle / "custom-build").exists()
-    assert not (bundle / "custom-out").exists()
-    for name in ("tool", "secrets", "repos"):
-        assert (state / name / "marker").is_file()
-
-
-def test_bundle_clean_without_generated_warns_and_keeps_custom_dirs(
+def test_wrapper_without_arguments_prints_usage_without_tool(
     tmp_path: Path,
 ) -> None:
     bundle = make_bundle(tmp_path, "http://127.0.0.1:1", "0" * 64)
-    state = bundle / ".klepkg"
-    generated = state / "generated"
-    generated.mkdir(parents=True)
-    (generated / "Makefile").write_text("all:\n")
-    (bundle / "custom-build").mkdir()
-
-    result = run_wrapper(bundle, "bundle:clean")
-
+    result = run_wrapper(bundle)
     assert result.returncode == 0, result.stderr
-    assert "configured build/out/dist directories cannot be discovered" in result.stderr
-    assert not generated.exists()
-    assert (bundle / "custom-build").is_dir()
+    assert "Usage: ./klepkgw <command> [arguments]" in result.stdout
+    assert not (bundle / ".klepkg" / "tool").exists()
 
 
 @pytest.mark.e2e
@@ -555,7 +476,7 @@ def test_real_klepkg_check_through_wrapper(
 
     with serve(http_root) as base_url:
         write_wrapper_config(bundle_root, base_url, digest)
-        result = run_wrapper(bundle_root, "klepkg:check")
+        result = run_wrapper(bundle_root, "check")
 
     assert result.returncode == 0, result.stderr
     assert "16 build node(s)" in result.stdout

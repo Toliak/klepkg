@@ -179,6 +179,7 @@ type ArgSpec struct {
 }
 
 type Plan struct {
+	Root             string
 	DefaultTarget    string
 	BuildDir         string
 	OutDir           string
