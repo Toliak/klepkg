@@ -60,7 +60,7 @@ Settled decisions:
 - [x] `init`: the bundle wrapper `klepkgw` lazily downloads/verifies `.klepkg/tool/klepkg` (pinned SHA-256 in `klepkgw.conf`) and invokes it directly on the host — no bootstrap container or root Makefile. `klepkg init` owns repository materialization and lock creation using pure-Go go-git v6 (no Git CLI), supporting both SHA-1 and SHA-256 repositories. Configuration is a separate explicit step; `init` is the only `klepkg` command that may materialize repositories over the network, while wrapper tool acquisition is lazy for all commands (§16, items 1-2).
 - [x] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [x] `check`: read-only, offline, no Podman, no writes.
-- [x] `plan`: run the same validation and selection as `build`, print resolved nodes and intended Podman operations; read-only, offline, no Podman.
+- [x] `plan`: run the same validation and selection as `build`, print resolved nodes and intended Podman operations; offline, no Podman, and read-only unless `--graph <file.svg>` atomically writes the selected dependency and target-artifact graph as SVG (SVG only).
 - [x] `build`: resolve the current bundle and execute selected nodes with local Podman, bounded parallelism, keyed stamps, atomic publication, OCI export, and failed-build cleanup.
 - [x] `dist`: build selected target nodes and atomically publish flat exports.
 - [x] `clean`: remove configured build/out/dist roots and legacy `.klepkg/generated/` while preserving tool, secrets, and repositories.
@@ -99,7 +99,7 @@ Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<A
 - [x] Automatically load/tag selected `output_type: image` archives into local Podman as `<oci_export.prefix><output.name>:<version>` when bundle `oci_export.enabled` is true, including no-op rebuilds and duplicate-reference validation.
 - [x] Use flattened `<paths.build>/<target-slug>/<build-environment>/<local-package>/` and matching `<paths.out>/` paths, with optional safe `bundle.yaml` `paths.build`/`paths.out` roots (defaults `build`/`out`), byte-identical file copies for explicit Containerfile-produced outputs, expanded target-variable placeholders, hashes, manifests with source/platform provenance, and atomic publication; no host archiving or successful stamp/partial output on failure.
 - [x] Add rebuild dependencies on recipes, overlays, Containerfiles, targets, ARG values, and dependency artifacts.
-- [x] Schedule independent nodes in parallel up to `--jobs` (default available CPUs); `plan` provides read-only inspection.
+- [x] Schedule independent nodes in parallel up to `--jobs` (default available CPUs); `plan` provides read-only inspection and optional SVG graph output.
 - [x] Remove Makefile and shell-helper generation and the `generate` command; builds work without GNU Make.
 - [x] Move fixed tool, secret, and repository state under the ignored `.klepkg/` root; keep configurable build/out roots in `bundle.yaml` and implement `clean` directly in the tool.
 

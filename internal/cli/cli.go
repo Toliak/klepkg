@@ -185,7 +185,9 @@ func (r Runner) runPlan(args []string) int {
 		return r.fail(err)
 	}
 	r.printWarnings(plan.Warnings)
-	if err := r.executor().Plan(plan, fs.buildOptions()); err != nil {
+	opts := fs.buildOptions()
+	opts.Graph = fs.string("graph")
+	if err := r.executor().Plan(plan, opts); err != nil {
 		return r.fail(err)
 	}
 	return ExitOK

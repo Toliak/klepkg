@@ -215,7 +215,7 @@ the one written in the consuming package's `INFO.yaml`.
 | `init` | `--root <dir>`, `--update` | Materializes repositories and child bundles; prompts for and stores HTTPS git credentials when needed; writes `repositories.lock`. Only command that may fetch repositories. |
 | `configure` | `--root <dir>`, `--defaults`, `--answers <file>` | Offline and Podman-free; writes non-secret overrides and secret files. |
 | `check` | `--root <dir>` | Read-only, offline, no Podman. |
-| `plan` | `--root <dir>`, `--package`, `--target`, `--build-environment`, `--jobs` | Same selection as `build`; prints operations without writing or executing. |
+| `plan` | `--root <dir>`, `--package`, `--target`, `--build-environment`, `--jobs`, `--graph <file.svg>` | Same selection as `build`; prints operations without executing. Read-only unless `--graph` atomically writes the selected dependency and target-artifact graph as SVG (SVG only; path resolved from the invocation directory with its parent already present; offline, no Podman, no build state). |
 | `build` | `--root <dir>`, `--package`, `--target`, `--build-environment`, `--jobs` | `--target` defaults to `default_target`; `all` selects every derived target; `--jobs` defaults to available CPUs. |
 | `dist` | `--root <dir>`, `--target`, `--build-environment`, `--jobs` | Builds and atomically replaces `paths.dist`; no `--package`. |
 | `clean` | `--root <dir>` | Removes build/out/dist and legacy `.klepkg/generated/`; preserves tool, secrets, repos, and exported Podman images. |

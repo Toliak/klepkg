@@ -11,6 +11,7 @@ type Options struct {
 	Target           string
 	BuildEnvironment string
 	Jobs             int
+	Graph            string
 }
 
 type selection struct {

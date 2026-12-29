@@ -141,6 +141,57 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     assert image_secret_value not in plan_result.stdout + plan_result.stderr
     assert not (root / BUILD).exists(), "plan created build state"
     assert not (root / GENERATED).exists(), "plan wrote generated build files"
+
+    graph_path = root / "plan.svg"
+    graph_result = run(
+        root,
+        [str(klepkg_bin), "plan", "--target", "all", "--graph", str(graph_path)],
+    )
+    assert "build plan:" in graph_result.stdout, graph_result.stdout
+    assert not (root / BUILD).exists(), "plan --graph created build state"
+    assert not (root / GENERATED).exists(), "plan --graph wrote generated files"
+    graph_text = read_text(graph_path)
+    assert graph_text.startswith('<?xml version="1.0"')
+    for marker in (
+        '<svg xmlns="http://www.w3.org/2000/svg"',
+        "target linux/amd64",
+        "target linux/arm64",
+        "target artifacts:",
+        "REQUESTED",
+        "base image:",
+        "cross-env",
+        "aliased-app/result",
+        "edge-base",
+    ):
+        assert marker in graph_text, marker
+    assert secret_value not in graph_text
+    assert image_secret_value not in graph_text
+    assert "TOKEN" not in graph_text
+
+    second_graph_path = root / "plan-second.svg"
+    run(
+        root,
+        [
+            str(klepkg_bin),
+            "plan",
+            "--target",
+            "all",
+            "--graph",
+            str(second_graph_path),
+        ],
+    )
+    assert read_text(second_graph_path) == graph_text, "plan graph is not deterministic"
+
+    png_path = root / "plan.png"
+    png_result = run(
+        root,
+        [str(klepkg_bin), "plan", "--graph", str(png_path)],
+        check=False,
+    )
+    assert png_result.returncode != 0
+    assert "only SVG" in png_result.stderr, png_result.stderr
+    assert not png_path.exists(), "plan --graph created a PNG output"
+
     removed = run(root, [str(klepkg_bin), "generate"], check=False)
     assert removed.returncode != 0
     assert "unknown command" in removed.stderr

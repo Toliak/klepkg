@@ -95,6 +95,16 @@ func selectionFlags(withPackage bool) []flagSpec {
 	return flags
 }
 
+func planFlags() []flagSpec {
+	return append(selectionFlags(true), flagSpec{
+		Name:    "graph",
+		Kind:    flagString,
+		Default: "",
+		Usage:   "write the selected plan as an SVG graph to FILE",
+		Value:   valueFile,
+	})
+}
+
 func commandSpecs() []commandSpec {
 	return []commandSpec{
 		{
@@ -145,7 +155,7 @@ func commandSpecs() []commandSpec {
 			Name:     "plan",
 			Synopsis: "plan",
 			Summary:  "Show the resolved build plan without executing it",
-			Flags:    selectionFlags(true),
+			Flags:    planFlags(),
 			Run:      Runner.runPlan,
 		},
 		{

@@ -50,9 +50,9 @@ and dependency context aliases, explicit Containerfile selection, artifact-only
 exports, package-built base images, composed child bundle imports with inherited
 configuration and overrides, mixed build-environment selection, cross-environment
 dependencies, secret bind-mount builds with cache-aware secret rotation, image
-output secret warnings, all-packages and all-target builds, read-only planning,
-flat dist exports, no-op rebuilds, target-specific rebuilds, and failed build
-cleanup. It also verifies that `generate` is gone and no generated build files
+output secret warnings, all-packages and all-target builds, read-only planning
+with optional SVG graph output, flat dist exports, no-op rebuilds,
+target-specific rebuilds, and failed build cleanup. It also verifies that `generate` is gone and no generated build files
 are produced.
 
 Wrapper tests cover lazy tool acquisition, curl/wget selection, hash failures,

@@ -45,7 +45,9 @@ YAML runtime, or preinstalled `klepkg` are required.
    locked.
 4. `./klepkgw plan` performs the same validation and selection as `build` and
    prints nodes, artifacts, dependencies, and intended Podman operations
-   without writing or executing anything.
+   without executing anything. It is read-only by default; `--graph <file.svg>`
+   also writes the selected dependency and target-artifact graph as a
+   self-contained SVG (SVG only, no PNG or host image tooling).
 5. `./klepkgw build` resolves the current bundle directly and executes local
    Podman builds. `--target` defaults to `bundle.yaml`'s `default_target`;
    `--target all` builds every derived target. Omitting `--package` builds all
@@ -61,7 +63,8 @@ YAML runtime, or preinstalled `klepkg` are required.
    `.klepkg/secrets/`, `.klepkg/repos/`, and images exported to Podman storage.
 
 All commands share the same loader and resolver. `check` and `plan` are
-read-only and Podman-free. `build` and `dist` re-resolve the bundle on every
+offline and Podman-free; `plan` is read-only unless `--graph` explicitly
+requests its SVG output. `build` and `dist` re-resolve the bundle on every
 invocation, so there are no generated build files to become stale. Only wrapper
 tool acquisition and `klepkg init` repository materialization may use network
 access; once installed, commands work offline.

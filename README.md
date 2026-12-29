@@ -16,7 +16,7 @@ Run these on the host from a bundle root, or pass `--root <dir>`:
 klepkg init [--update]          # materialize repositories, prompt for HTTPS credentials if needed, write lock
 klepkg configure [--defaults]   # collect environment values
 klepkg check                    # validate offline; no writes or Podman
-klepkg plan [--package <name>] [--target <platform|all>]  # inspect without executing
+klepkg plan [--package <name>] [--target <platform|all>] [--graph <file.svg>]  # inspect; optionally write SVG graph
 klepkg build [--package <name>] [--target <platform|all>] [--build-environment <name>] [--jobs <n>]
 klepkg dist [--target <platform|all>] [--build-environment <name>] [--jobs <n>]
 klepkg clean

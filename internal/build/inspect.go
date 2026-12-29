@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/toliak/klepkg/internal/graph"
 	"github.com/toliak/klepkg/internal/model"
 )
 
@@ -19,6 +20,15 @@ func (e Executor) Plan(plan *model.Plan, opts Options) error {
 	sel, err := selectBuild(prepared, opts)
 	if err != nil {
 		return err
+	}
+	if opts.Graph != "" {
+		view, err := planGraph(sel)
+		if err != nil {
+			return err
+		}
+		if err := graph.WriteSVG(opts.Graph, view); err != nil {
+			return err
+		}
 	}
 	out := e.out()
 	fmt.Fprintf(out, "build plan: %d node(s)\n", len(sel.Nodes))

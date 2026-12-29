@@ -85,7 +85,7 @@ COPY --from=build /out /out
 
 - `configure --defaults` fills package defaults into `bundle-config.yaml`.
 - `check` validates offline and needs no Podman.
-- `plan` prints the selected nodes and intended Podman operations.
+- `plan` prints the selected nodes and intended Podman operations; `--graph <file.svg>` also writes the selected dependency and target-artifact graph as SVG.
 - `build` publishes `out/linux-amd64/alpine-amd64/hello/hello.txt`.
 - `dist` writes the flat export `dist/hello-1.0.0-amd64.txt`.
 
