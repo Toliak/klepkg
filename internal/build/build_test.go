@@ -109,7 +109,11 @@ func writeFakePodman(t *testing.T, root string) (string, string) {
 	script := `#!/bin/sh
 printf '%s\n' "$*" >> ` + log + `
 case "${1:-}" in
-load|tag|image)
+load)
+	if [ -n "${KLEPKG_FAKE_PODMAN_FAIL_LOAD:-}" ]; then exit 9; fi
+	exit 0
+	;;
+tag|image)
 	exit 0
 	;;
 save)
@@ -572,7 +576,7 @@ func imageOnlyPlan(t *testing.T, root string) *model.Plan {
 	}
 }
 
-func TestNoOpBuildStillExportsOCI(t *testing.T) {
+func TestBuildDoesNotExportOCI(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("fixture selects linux/amd64")
 	}
@@ -583,8 +587,36 @@ func TestNoOpBuildStillExportsOCI(t *testing.T) {
 	if err := ex.Build(plan, Options{}); err != nil {
 		t.Fatal(err)
 	}
+	got := readLog(t, log)
+	for _, unwanted := range []string{"load -i ", "\ntag "} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("build unexpectedly performed OCI export %q:\n%s", unwanted, got)
+		}
+	}
+	if strings.Contains(got, "localhost/base-image:1.0.0") {
+		t.Fatalf("build unexpectedly referenced final OCI tag:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, "out", "linux-amd64", "debian-amd64", "base", "image.oci.tar")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDistExportsOCIOnNoOp(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("fixture selects linux/amd64")
+	}
+	root := t.TempDir()
+	plan := imageOnlyPlan(t, root)
+	_, log := writeFakePodman(t, root)
+	ex := Executor{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	if err := ex.Dist(plan, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "dist", "base-1.0.0.oci.tar")); err != nil {
+		t.Fatal(err)
+	}
 	clearLog(t, log)
-	if err := ex.Build(plan, Options{}); err != nil {
+	if err := ex.Dist(plan, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	got := readLog(t, log)
@@ -596,7 +628,45 @@ func TestNoOpBuildStillExportsOCI(t *testing.T) {
 		}
 	}
 	if strings.Contains(got, "build --platform") {
-		t.Fatalf("no-op build invoked podman build:\n%s", got)
+		t.Fatalf("no-op dist invoked podman build:\n%s", got)
+	}
+}
+
+func TestDistOCIFailurePreservesDist(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("fixture selects linux/amd64")
+	}
+	root := t.TempDir()
+	plan := imageOnlyPlan(t, root)
+	writeFakePodman(t, root)
+	ex := Executor{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	if err := ex.Dist(plan, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(root, "dist", "sentinel")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(root, "dist", "base-1.0.0.oci.tar")
+	before, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KLEPKG_FAKE_PODMAN_FAIL_LOAD", "1")
+	if err := ex.Dist(plan, Options{}); err == nil || !strings.Contains(err.Error(), "load OCI archive") {
+		t.Fatalf("failed OCI export error = %v", err)
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || string(got) != "keep" {
+		t.Fatalf("failed OCI export replaced dist sentinel: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(archive); err != nil || !bytes.Equal(got, before) {
+		t.Fatalf("failed OCI export changed dist archive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "build", "linux-amd64", "debian-amd64", "base", ".stamp")); err != nil {
+		t.Fatalf("failed OCI export removed build stamp: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "dist.tmp")); !os.IsNotExist(err) {
+		t.Fatalf("failed OCI export left dist.tmp: %v", err)
 	}
 }
 

@@ -53,11 +53,11 @@ YAML runtime, or preinstalled `klepkg` are required.
    `--target all` builds every derived target. Omitting `--package` builds all
    compatible packages for the target. Each package/target selects the unique
    allowed host-native environment unless `--build-environment` overrides it.
-   `--jobs` defaults to available CPUs. Image packages are exported to Podman
-   when `oci_export` is enabled.
-6. `./klepkgw dist` builds the selected targets and atomically replaces
-   `paths.dist/` with flat versioned exports named by `export_filename`. See
-   [distribution](distribution.md).
+   `--jobs` defaults to available CPUs.
+6. `./klepkgw dist` builds the selected targets, atomically replaces
+   `paths.dist/` with flat versioned exports named by `export_filename`, and
+   loads/tags selected image packages in local Podman storage when
+   `oci_export` is enabled. See [distribution](distribution.md).
 7. `./klepkgw clean` removes `paths.build`, `paths.out`, and `paths.dist` plus
    any legacy `.klepkg/generated/` directory. It preserves `.klepkg/tool/`,
    `.klepkg/secrets/`, `.klepkg/repos/`, and images exported to Podman storage.
@@ -77,6 +77,10 @@ stamps, publish artifacts atomically, and clean up failed attempts. There are no
 generated Makefiles or shell build helpers. A user who distrusts host execution
 can run the workflow inside their own container that provides Podman; nested
 Podman is not part of the default design.
+
+`klepkg build` builds and publishes structured artifacts without exporting OCI
+images. `klepkg dist` additionally loads/tags selected image packages in local
+Podman storage when `oci_export` is enabled.
 
 ## Repository lock
 

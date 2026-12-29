@@ -161,14 +161,14 @@ func commandSpecs() []commandSpec {
 		{
 			Name:     "build",
 			Synopsis: "build",
-			Summary:  "Build selected packages",
+			Summary:  "Build selected packages and publish structured artifacts",
 			Flags:    selectionFlags(true),
 			Run:      Runner.runBuild,
 		},
 		{
 			Name:     "dist",
 			Synopsis: "dist",
-			Summary:  "Build and export artifacts into the flat distribution directory",
+			Summary:  "Build, export flat artifacts, and load/tag OCI images",
 			Flags:    selectionFlags(false),
 			Run:      Runner.runDist,
 		},

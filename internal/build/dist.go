@@ -81,6 +81,9 @@ func (e Executor) distAfterBuild(prepared *preparedPlan, sel *selection, jobs in
 			}
 		}
 	}
+	if err := e.exportOCI(sel.Roots); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}

@@ -34,7 +34,7 @@ Top level:
 | `schema` | `1` | yes | Bundle schema version. |
 | `default_target` | platform | yes | Target used when `--target` is omitted; must be derived from package selectors. |
 | `paths` | object | no | Bundle-relative `build`, `out`, `dist` roots (defaults `build`, `out`, `dist`). Must be safe, distinct, non-overlapping, and not overlap inputs or `.klepkg`. |
-| `oci_export` | object | no | Automatic Podman export of image packages. |
+| `oci_export` | object | no | Automatic Podman export of image packages by `dist`. |
 | `build_environments` | map | yes | Build environments keyed by name (at least one). |
 | `repositories` | map | yes | Package repositories keyed by name. |
 | `bundles` | map | no | Composed child bundles keyed by alias. |
@@ -45,7 +45,7 @@ Top level:
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `enabled` | bool | yes | Enable post-build load/tag of selected image packages. |
+| `enabled` | bool | yes | Enable load/tag of selected image packages during `dist`. |
 | `prefix` | non-empty string without whitespace | when `enabled: true` | Literal prefix concatenated with the image output `name`. No `/` is inserted. |
 
 `build_environments.<name>`:
@@ -215,9 +215,9 @@ the one written in the consuming package's `INFO.yaml`.
 | `init` | `--root <dir>`, `--update` | Materializes repositories and child bundles; prompts for and stores HTTPS git credentials when needed; writes `repositories.lock`. Only command that may fetch repositories. |
 | `configure` | `--root <dir>`, `--defaults`, `--answers <file>` | Offline and Podman-free; writes non-secret overrides and secret files. |
 | `check` | `--root <dir>` | Read-only, offline, no Podman. |
-| `plan` | `--root <dir>`, `--package`, `--target`, `--build-environment`, `--jobs`, `--graph <file.svg>` | Same selection as `build`; prints operations without executing. Read-only unless `--graph` atomically writes the selected dependency and target-artifact graph as SVG (SVG only; path resolved from the invocation directory with its parent already present; offline, no Podman, no build state). |
-| `build` | `--root <dir>`, `--package`, `--target`, `--build-environment`, `--jobs` | `--target` defaults to `default_target`; `all` selects every derived target; `--jobs` defaults to available CPUs. |
-| `dist` | `--root <dir>`, `--target`, `--build-environment`, `--jobs` | Builds and atomically replaces `paths.dist`; no `--package`. |
+| `plan` | `--root <dir>`, `--package`, `--target`, `--build-environment`, `--jobs`, `--graph <file.svg>` | Same selection as `build`; prints operations, including intended `dist` OCI export, without executing. Read-only unless `--graph` atomically writes the selected dependency and target-artifact graph as SVG (SVG only; path resolved from the invocation directory with its parent already present; offline, no Podman, no build state). |
+| `build` | `--root <dir>`, `--package`, `--target`, `--build-environment`, `--jobs` | Builds selected packages and publishes structured `out/` artifacts without exporting OCI images. `--target` defaults to `default_target`; `all` selects every derived target; `--jobs` defaults to available CPUs. |
+| `dist` | `--root <dir>`, `--target`, `--build-environment`, `--jobs` | Builds selected nodes, atomically replaces `paths.dist`, and loads/tags selected OCI images when `oci_export` is enabled; no `--package`. |
 | `clean` | `--root <dir>` | Removes build/out/dist and legacy `.klepkg/generated/`; preserves tool, secrets, repos, and exported Podman images. |
 | `schema` | `[bundle\|info\|arg\|bundle-config]` | Prints an embedded JSON Schema to stdout. |
 | `completion` | `zsh` | Prints a zsh completion function to stdout; offline, read-only, no Podman. Covers `klepkg` and `klepkgw`; wrapper dynamic values use only a cached tool. |

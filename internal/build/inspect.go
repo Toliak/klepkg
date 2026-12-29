@@ -39,7 +39,7 @@ func (e Executor) Plan(plan *model.Plan, opts Options) error {
 		if root.Node.OCIReference == "" || len(root.Artifacts) != 1 {
 			continue
 		}
-		fmt.Fprintf(out, "oci export:\n  podman load -i %s\n  podman tag %s %s\n",
+		fmt.Fprintf(out, "dist oci export:\n  podman load -i %s\n  podman tag %s %s\n",
 			quotePlanArg(root.Pub+"/"+root.Artifacts[0].PublishedRel),
 			quotePlanArg(root.ImageTag),
 			quotePlanArg(root.Node.OCIReference),

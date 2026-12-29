@@ -61,8 +61,8 @@ Settled decisions:
 - [x] `configure`: kickstart-like dialog, offline and Podman-free; see "Configure".
 - [x] `check`: read-only, offline, no Podman, no writes.
 - [x] `plan`: run the same validation and selection as `build`, print resolved nodes and intended Podman operations; offline, no Podman, and read-only unless `--graph <file.svg>` atomically writes the selected dependency and target-artifact graph as SVG (SVG only).
-- [x] `build`: resolve the current bundle and execute selected nodes with local Podman, bounded parallelism, keyed stamps, atomic publication, OCI export, and failed-build cleanup.
-- [x] `dist`: build selected target nodes and atomically publish flat exports.
+- [x] `build`: resolve the current bundle and execute selected nodes with local Podman, bounded parallelism, keyed stamps, atomic publication, and failed-build cleanup.
+- [x] `dist`: build selected target nodes, atomically publish flat exports, and load/tag selected `output_type: image` archives into local Podman as `<oci_export.prefix><output.name>:<version>` when `oci_export.enabled` is true, including no-op rebuilds and duplicate-reference validation.
 - [x] `clean`: remove configured build/out/dist roots and legacy `.klepkg/generated/` while preserving tool, secrets, and repositories.
 - [x] `schema [bundle|info|arg|bundle-config]`: print an embedded JSON Schema to stdout without reading bundle state.
 - [x] Support bundle composition via optional `bundles:` entries with explicit local/git child bundles and explicit package/environment imports (`name` + optional `local_name`), recursive `init`/lock/workspace materialization, flattened resolver remapping, inherited namespaced config defaults with parent overrides, cycle/collision/unresolved-reference errors, and offline initialized loading.
@@ -96,7 +96,7 @@ Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<A
 - [x] Execute local Podman directly from Go for rootfs and image outputs; rootfs builds use artifact-only final Containerfile stages with `--build-context`, `--output type=local,dest=...`, `--build-arg BASE_IMAGE=...`, and target platform; image builds publish an OCI archive and consuming nodes load it for `BASE_IMAGE`.
 - [x] Select environments per package/target from allowlists and the host platform, supporting mixed-environment invocation and explicit allowed `--build-environment` overrides.
 - [x] Support optional `--package` (all packages for target), `--target all`, and `--package <name> --target all` with explicit unknown-selection errors.
-- [x] Automatically load/tag selected `output_type: image` archives into local Podman as `<oci_export.prefix><output.name>:<version>` when bundle `oci_export.enabled` is true, including no-op rebuilds and duplicate-reference validation.
+- [x] `dist` loads/tags selected `output_type: image` archives into local Podman as `<oci_export.prefix><output.name>:<version>` when bundle `oci_export.enabled` is true, including no-op rebuilds and duplicate-reference validation.
 - [x] Use flattened `<paths.build>/<target-slug>/<build-environment>/<local-package>/` and matching `<paths.out>/` paths, with optional safe `bundle.yaml` `paths.build`/`paths.out` roots (defaults `build`/`out`), byte-identical file copies for explicit Containerfile-produced outputs, expanded target-variable placeholders, hashes, manifests with source/platform provenance, and atomic publication; no host archiving or successful stamp/partial output on failure.
 - [x] Add rebuild dependencies on recipes, overlays, Containerfiles, targets, ARG values, and dependency artifacts.
 - [x] Schedule independent nodes in parallel up to `--jobs` (default available CPUs); `plan` provides read-only inspection and optional SVG graph output.

@@ -67,7 +67,7 @@ func (e Executor) Build(plan *model.Plan, opts Options) error {
 	if err := e.runNodes(prepared, sel, jobs); err != nil {
 		return err
 	}
-	return e.exportOCI(sel.Roots)
+	return nil
 }
 
 func (e Executor) exportOCI(roots []*nodeData) error {

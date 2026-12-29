@@ -1,8 +1,9 @@
 # Distribution and OCI export
 
 `dist` builds the selected targets and publishes flat versioned files into
-`paths.dist` (default `dist/`). `oci_export` optionally loads built image
-packages into local Podman storage under a stable tag.
+`paths.dist` (default `dist/`). `oci_export` optionally loads selected image
+packages into local Podman storage under a stable tag during `dist`; `build`
+does not export OCI images.
 
 ## Multi-target dist
 
@@ -70,7 +71,8 @@ dist/tool-1.0.0-arm64.txt
 
 - `dist` accepts `--target <platform|all>` (default `default_target`) and
   `--build-environment`, but no `--package`.
-- It builds and atomically replaces `paths.dist/`.
+- It builds, loads/tags selected image packages when `oci_export` is enabled,
+  and atomically replaces `paths.dist/`.
 - Flat export names come from each output's `export_filename`, defaulting to
   `filename`. Names must be unique among nodes selected together, so multi-target
   packages normally include `${KLEPKG_ARTIFACT_ARCH}` or another platform
@@ -101,10 +103,11 @@ required and non-empty when enabled, and the final reference must be a valid OCI
 repository name and tag. Duplicate references among nodes selectable together
 are rejected during `check` and `plan`.
 
-Export is a post-build phase of `klepkg build`: it also runs on
-no-op rebuilds using the published archive. If only the Podman load/tag step
-fails, successful package stamps are preserved. `klepkg clean` does not remove
-final images exported to Podman storage.
+Export is a `klepkg dist` phase (not a `klepkg build` phase): it also runs on
+no-op dist rebuilds using the published archive. If only the Podman load/tag
+step fails, the previous `paths.dist/` contents and successful package stamps
+are preserved. `klepkg clean` does not remove final images exported to Podman
+storage.
 
 An image output's archive is published as `<output-key>.oci.tar` unless
 `export_filename` overrides it; flat export only renames the archive and does not
