@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,9 +17,10 @@ import (
 )
 
 const (
-	ExitOK    = 0
-	ExitError = 1
-	ExitUsage = 2
+	ExitOK          = 0
+	ExitError       = 1
+	ExitUsage       = 2
+	ExitInterrupted = 130
 )
 
 type Runner struct {
@@ -128,6 +130,7 @@ func (r Runner) runConfigure(args []string) int {
 		return ExitUsage
 	}
 	if err := configure.Run(configure.Options{
+		Context:   r.buildContext(),
 		Root:      fs.string("root"),
 		Defaults:  fs.boolean("defaults"),
 		Answers:   fs.string("answers"),
@@ -135,6 +138,9 @@ func (r Runner) runConfigure(args []string) int {
 		Output:    r.Stdout,
 		ErrOutput: r.Stderr,
 	}); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return ExitInterrupted
+		}
 		return r.fail(err)
 	}
 	return ExitOK

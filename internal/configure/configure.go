@@ -3,6 +3,7 @@ package configure
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 )
 
 type Options struct {
+	Context   context.Context
 	Root      string
 	Defaults  bool
 	Answers   string
@@ -32,6 +34,13 @@ type Options struct {
 func Run(opts Options) error {
 	if opts.Root == "" {
 		return fmt.Errorf("configure: root directory is required")
+	}
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	defs, err := loadDefinitions(opts.Root)
@@ -61,6 +70,9 @@ func Run(opts Options) error {
 		output = os.Stdout
 	}
 	reader := bufio.NewReader(input)
+	inputFile, inputIsFile := input.(*os.File)
+	outputFile, outputIsFile := output.(*os.File)
+	interactive := inputIsFile && outputIsFile && isTerminal(inputFile.Fd()) && isTerminal(outputFile.Fd())
 
 	nonSecret := map[string]string{}
 	for key, value := range existing {
@@ -76,6 +88,9 @@ func Run(opts Options) error {
 	secrets := map[string]string{}
 
 	for _, variable := range defs.variables {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		existingValue, hasExisting := existing[variable.ID]
 		if hasExisting && isExpression(existingValue) {
 			if variable.Type == loader.VarTypeSecret {
@@ -93,7 +108,7 @@ func Run(opts Options) error {
 		value := current
 		entered := false
 		if !opts.Defaults {
-			value, entered, err = prompt(reader, output, variable, current)
+			value, entered, err = prompt(ctx, reader, inputFile, output, outputFile, interactive, variable, current)
 			if err != nil {
 				return err
 			}
@@ -130,6 +145,9 @@ func Run(opts Options) error {
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	configFile := configPath(opts.Root)
 	secretDir := secretsDir(opts.Root)
 	effective := map[string]string{}
@@ -140,6 +158,9 @@ func Run(opts Options) error {
 		effective[key] = value
 	}
 	if _, err := loader.ResolveConfiguration(defs.variables, effective, secrets, configFile, secretDir); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
@@ -172,7 +193,7 @@ func LoadValues(root string) (map[string]string, error) {
 	return merged, nil
 }
 
-func prompt(reader *bufio.Reader, output io.Writer, variable model.Variable, current string) (string, bool, error) {
+func prompt(ctx context.Context, reader *bufio.Reader, inputFile *os.File, output io.Writer, outputFile *os.File, interactive bool, variable model.Variable, current string) (string, bool, error) {
 	label := variable.ID
 	if variable.Prompt != "" {
 		label += " — " + variable.Prompt
@@ -183,26 +204,57 @@ func prompt(reader *bufio.Reader, output io.Writer, variable model.Variable, cur
 		}
 	}
 
+	var promptText string
 	if variable.Type == loader.VarTypeSecret {
 		if current != "" {
-			fmt.Fprintf(output, "%s [set]: ", label)
+			promptText = fmt.Sprintf("%s [set]: ", label)
 		} else {
-			fmt.Fprintf(output, "%s: ", label)
+			promptText = fmt.Sprintf("%s: ", label)
 		}
 	} else if current != "" {
-		fmt.Fprintf(output, "%s [%s]: ", label, current)
+		promptText = fmt.Sprintf("%s [%s]: ", label, current)
 	} else {
-		fmt.Fprintf(output, "%s: ", label)
+		promptText = fmt.Sprintf("%s: ", label)
 	}
 
-	line, err := readLine(reader)
-	if err != nil && err != io.EOF {
-		return "", false, err
+	var line string
+	var err error
+	if interactive {
+		line, err = readTerminalLine(ctx, inputFile, outputFile, promptText, variable.Type == loader.VarTypeSecret)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", false, err
+		}
+	} else {
+		if _, err := io.WriteString(output, promptText); err != nil {
+			return "", false, err
+		}
+		line, err = readLineContext(ctx, reader)
+		if err != nil && err != io.EOF {
+			return "", false, err
+		}
 	}
 	if line == "" {
 		return current, false, nil
 	}
 	return line, true, nil
+}
+
+func readLineContext(ctx context.Context, reader *bufio.Reader) (string, error) {
+	type result struct {
+		line string
+		err  error
+	}
+	resultCh := make(chan result, 1)
+	go func() {
+		line, err := readLine(reader)
+		resultCh <- result{line: line, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case res := <-resultCh:
+		return res.line, res.err
+	}
 }
 
 func readLine(reader *bufio.Reader) (string, error) {

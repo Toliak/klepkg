@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -85,5 +86,41 @@ func TestSchemaPrintsEmbeddedSchema(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "bundle, info, arg, or bundle-config") {
 		t.Fatalf("schema extra stderr = %q", stderr.String())
+	}
+}
+
+func TestConfigureInterruptedExitCode(t *testing.T) {
+	root := t.TempDir()
+	bundle := "schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  debian-amd64:\n    build_platform: linux/amd64\n    family: debian\n    base_image: docker.io/library/debian:latest\nrepositories:\n  packages:\n    type: local\n    path: packages\n    packages:\n      - name: app\n"
+	if err := os.MkdirAll(filepath.Join(root, "packages", "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bundle.yaml"), []byte(bundle), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "repositories.lock"), []byte("schema: 1\nrepositories: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "packages", "app", "ARG.yaml"), []byte("schema: 1\nargs:\n  A:\n    type: string\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stdout, stderr bytes.Buffer
+	runner := Runner{
+		Context: ctx,
+		Stdout:  &stdout,
+		Stderr:  &stderr,
+		Stdin:   strings.NewReader(""),
+	}
+	if code := runner.Run([]string{"configure", "--root", root}); code != ExitInterrupted {
+		t.Fatalf("configure exit = %d, want %d; stderr = %s", code, ExitInterrupted, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("interrupted configure wrote to stderr: %s", stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "bundle-config.yaml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("interrupted configure wrote bundle-config.yaml: %v", err)
 	}
 }
