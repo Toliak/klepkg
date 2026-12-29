@@ -80,6 +80,9 @@ func validateRepositoryRefs(repos map[string]model.Repository, bundlePath string
 		if repo.Type != repository.TypeGit {
 			continue
 		}
+		if err := repository.ValidateURL(repo.URL); err != nil {
+			return fmt.Errorf("%s: repository %q: %w", bundlePath, name, err)
+		}
 		if err := repository.ValidateRef(repository.NormalizeRef(repo.Ref)); err != nil {
 			return fmt.Errorf("%s: repository %q: %w", bundlePath, name, err)
 		}
@@ -168,6 +171,9 @@ func validateBundleRefs(bundles map[string]model.BundleRef, bundlePath string) e
 				return fmt.Errorf("%s: bundle %q is missing path", bundlePath, name)
 			}
 		case repository.TypeGit:
+			if err := repository.ValidateURL(ref.URL); err != nil {
+				return fmt.Errorf("%s: bundle %q: %w", bundlePath, name, err)
+			}
 			if err := repository.ValidateRef(repository.NormalizeRef(ref.Ref)); err != nil {
 				return fmt.Errorf("%s: bundle %q: %w", bundlePath, name, err)
 			}
@@ -284,6 +290,9 @@ func LoadSecretValues(root string) (map[string]string, error) {
 		localPath := filepath.Join(dir, local)
 		if !localEntry.IsDir() || localEntry.Type()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("%s: unexpected secret store entry %q", localPath, local)
+		}
+		if local == layout.GitSecretsDirName {
+			continue
 		}
 		if !ValidName(local) {
 			return nil, fmt.Errorf("%s: invalid secret package name %q", localPath, local)

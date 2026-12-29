@@ -105,4 +105,6 @@ uppercased.
 
 `configure` rewrites `bundle-config.yaml` deterministically and does not
 preserve comments or hand-authored ordering/formatting. It is local: no network,
-no Podman, no builds. `init` does not consume configuration.
+no Podman, no builds. `configure` preserves git repository credentials under
+`.klepkg/secrets/_git/`; `init` does not consume `bundle-config.yaml` or package
+ARG values, though it may prompt for and store repository credentials.

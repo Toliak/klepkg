@@ -1,6 +1,7 @@
 package initpkg
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -17,9 +18,12 @@ import (
 // those of composed child bundles, and writes the resulting recursive
 // <root>/repositories.lock. When update is false, commits recorded in an
 // existing lock are honored and moved refs are not followed.
-func Run(root string, update bool, out io.Writer) error {
+func Run(root string, update bool, in io.Reader, out io.Writer) error {
 	if out == nil {
 		out = io.Discard
+	}
+	if in == nil {
+		in = strings.NewReader("")
 	}
 
 	topRoot := filepath.Clean(root)
@@ -35,6 +39,7 @@ func Run(root string, update bool, out io.Writer) error {
 	state := &initState{
 		topRoot:  topRoot,
 		update:   update,
+		reader:   bufio.NewReader(in),
 		out:      out,
 		ctx:      context.Background(),
 		stack:    map[string]bool{},
@@ -69,6 +74,7 @@ func Run(root string, update bool, out io.Writer) error {
 type initState struct {
 	topRoot  string
 	update   bool
+	reader   *bufio.Reader
 	out      io.Writer
 	ctx      context.Context
 	stack    map[string]bool
@@ -118,7 +124,7 @@ func (s *initState) initScope(scopeRoot string, aliases []string, config *model.
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: repository %q: %w", bundlePath, name, err)
 			}
-			entry, err := repository.MaterializeAt(s.ctx, dir, repo, existing, useLock)
+			entry, err := s.materializeGit(fmt.Sprintf("repository %q", name), dir, repo, existing, useLock)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: repository %q: %w", bundlePath, name, err)
 			}
@@ -183,7 +189,7 @@ func (s *initState) initScope(scopeRoot string, aliases []string, config *model.
 			}
 			repo := model.Repository{Type: repository.TypeGit, URL: ref.URL, Ref: ref.Ref}
 			locked := model.LockedRepository{Source: existingEntry.Source, Ref: existingEntry.Ref, Commit: existingEntry.Commit}
-			materialized, err := repository.MaterializeAt(s.ctx, dir, repo, locked, entryExists)
+			materialized, err := s.materializeGit(fmt.Sprintf("bundle %q", name), dir, repo, locked, entryExists)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: bundle %q: %w", childBundlePath, name, err)
 			}

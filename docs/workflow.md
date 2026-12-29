@@ -31,7 +31,10 @@ YAML runtime, or preinstalled `klepkg` are required.
 
 1. `./klepkgw init` lazily acquires `.klepkg/tool/klepkg` if needed and
    materializes declared repositories and composed child bundles (recursively)
-   under `.klepkg/repos/`, writing the recursive `repositories.lock`.
+   under `.klepkg/repos/`, writing the recursive `repositories.lock`. If an
+   HTTPS repository requires authentication and no credential is stored, `init`
+   prompts for token or username/password credentials, stores them under
+   `.klepkg/secrets/_git/` after a successful fetch, and reuses them later.
 2. `./klepkgw configure` reads package `ARG.yaml` definitions, writes
    non-secret overrides to `bundle-config.yaml`, and writes secret files under
    `.klepkg/secrets/`. See [configuration](configuration.md) and
@@ -96,8 +99,11 @@ that contains the selection. Before the first successful initialization,
 - Re-download the tool: remove `.klepkg/tool/klepkg` and run any `./klepkgw`
   command.
 - Re-materialize repositories: remove `.klepkg/repos/` and run `./klepkgw init`.
-- Reset configuration: edit or remove `bundle-config.yaml` and
-  `.klepkg/secrets/`, then run `./klepkgw configure`.
+- Reset configuration: edit or remove `bundle-config.yaml` and package secret
+  files under `.klepkg/secrets/` (preserve `_git/` to keep git credentials),
+  then run `./klepkgw configure`.
+- Reset a git credential: remove its `.klepkg/secrets/_git/<hash>/` directory and
+  run `./klepkgw init`; the next fetch prompts again.
 - Remove build outputs: `./klepkgw clean`.
 - After changing package definitions, rerun `check` (and optionally `plan`) then
   `build`.

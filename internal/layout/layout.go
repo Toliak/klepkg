@@ -6,11 +6,12 @@ import (
 )
 
 const (
-	StateDir         = ".klepkg"
-	ToolDirName      = "tool"
-	SecretsDirName   = "secrets"
-	ReposDirName     = "repos"
-	GeneratedDirName = "generated"
+	StateDir          = ".klepkg"
+	ToolDirName       = "tool"
+	SecretsDirName    = "secrets"
+	GitSecretsDirName = "_git"
+	ReposDirName      = "repos"
+	GeneratedDirName  = "generated"
 
 	DefaultBuildDir = "build"
 	DefaultOutDir   = "out"
@@ -30,6 +31,11 @@ func SecretsDir(root string) string {
 // SecretRelativePath returns the bundle-root-relative path for one secret.
 func SecretRelativePath(localPackage, arg string) string {
 	return path.Join(StateDir, SecretsDirName, localPackage, arg)
+}
+
+// GitSecretsDir returns the ignored namespace for git repository credentials.
+func GitSecretsDir(root string) string {
+	return filepath.Join(SecretsDir(root), GitSecretsDirName)
 }
 
 // ReposDir returns the ignored root of materialized external repositories.

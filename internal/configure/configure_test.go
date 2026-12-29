@@ -364,3 +364,44 @@ func TestInteractiveSecretIsNotEchoed(t *testing.T) {
 }
 
 var _ = fmt.Sprintf
+
+func TestRunPreservesGitCredentialStore(t *testing.T) {
+	root := t.TempDir()
+	writeBundle(t, root, "args:\n  USER:\n    type: string\n")
+	t.Setenv("KLEPKG_APP__USER", "alice")
+	writeFile(t, secretPath(root, "app/TOKEN"), "old-token")
+	credentialDir := filepath.Join(secretsDir(root), "_git", "entry")
+	writeFile(t, filepath.Join(credentialDir, "secret"), "git-secret")
+	writeFile(t, filepath.Join(credentialDir, "method"), "token")
+	writeFile(t, filepath.Join(credentialDir, "source"), "https://example.com/repo.git")
+	writeFile(t, filepath.Join(credentialDir, "username"), "oauth2")
+
+	if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(credentialDir, "secret")); err != nil {
+		t.Fatalf("configure removed git credential: %v", err)
+	}
+	if _, err := os.Stat(secretPath(root, "app/TOKEN")); !os.IsNotExist(err) {
+		t.Fatalf("stale package secret was not removed: %v", err)
+	}
+	values, err := LoadValues(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := values["_git/entry/secret"]; ok {
+		t.Fatalf("git credential leaked into package values: %#v", values)
+	}
+}
+
+func TestRunRemovesSecretsDirectoryWhenOnlyEmpty(t *testing.T) {
+	root := t.TempDir()
+	writeBundle(t, root, "args:\n  USER:\n    type: string\n")
+	t.Setenv("KLEPKG_APP__USER", "alice")
+	if err := Run(Options{Root: root, Defaults: true, Output: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(secretsDir(root)); !os.IsNotExist(err) {
+		t.Fatalf("secrets directory should not exist: %v", err)
+	}
+}

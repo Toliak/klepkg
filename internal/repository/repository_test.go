@@ -173,9 +173,36 @@ func TestRedactCredentialURLInError(t *testing.T) {
 func TestMaterializeRedactsCredentialURL(t *testing.T) {
 	root := t.TempDir()
 	repo := model.Repository{Type: TypeGit, URL: "https://user:s3cr3t@127.0.0.1:1/repo.git"}
-	if _, err := Materialize(context.Background(), root, "demo", repo, model.LockedRepository{}, false); err == nil {
+	if _, err := Materialize(context.Background(), root, "demo", repo, model.LockedRepository{}, false, nil); err == nil {
 		t.Fatal("expected clone failure")
 	} else if strings.Contains(err.Error(), "s3cr3t") {
 		t.Fatalf("credentials leaked in error: %v", err)
+	}
+}
+
+func TestValidateURLRejectsEmbeddedCredentials(t *testing.T) {
+	for _, raw := range []string{
+		"https://alice:s3cr3t@example.com/repo.git",
+		"https://tok3n@example.com/repo.git",
+		"http://alice:s3cr3t@example.com/repo.git",
+	} {
+		err := ValidateURL(raw)
+		if err == nil {
+			t.Errorf("ValidateURL(%q) accepted embedded credentials", raw)
+			continue
+		}
+		if strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "alice") || strings.Contains(err.Error(), "tok3n") {
+			t.Errorf("ValidateURL(%q) leaked credentials: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{
+		"https://example.com/repo.git",
+		"file:///tmp/repo",
+		"/tmp/repo",
+		"file:///tmp/user/repo",
+	} {
+		if err := ValidateURL(raw); err != nil {
+			t.Errorf("ValidateURL(%q) = %v", raw, err)
+		}
 	}
 }

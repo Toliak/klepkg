@@ -29,7 +29,7 @@ usage() {
     '  ./klepkgw configure --defaults' \
     '  ./klepkgw check' \
     '  ./klepkgw plan --target linux/arm64' \
-    '  ./klepkgw build --package pinp --target linux/arm64' \
+    '  ./klepkgw build --package ls-go --target linux/arm64' \
     '  ./klepkgw dist --target all' \
     '  ./klepkgw clean'
 }

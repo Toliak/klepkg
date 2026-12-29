@@ -130,7 +130,7 @@ func (r Runner) runInit(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
-	if err := initpkg.Run(*root, *update, r.Stdout); err != nil {
+	if err := initpkg.Run(*root, *update, r.Stdin, r.Stdout); err != nil {
 		return r.fail(err)
 	}
 	return ExitOK

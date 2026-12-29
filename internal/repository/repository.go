@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,6 +195,22 @@ func validateRef(ref string) error {
 		if r < 0x20 || r == 0x7f {
 			return fmt.Errorf("ref %q contains control characters", ref)
 		}
+	}
+	return nil
+}
+
+// ValidateURL rejects repository URLs with embedded credentials. Credentials
+// belong in the ignored secret store, never in bundle.yaml or locks.
+func ValidateURL(raw string) error {
+	if !strings.Contains(raw, "://") {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("invalid repository URL")
+	}
+	if u.User != nil {
+		return errors.New("repository URL must not contain embedded credentials; credentials are stored under .klepkg/secrets")
 	}
 	return nil
 }

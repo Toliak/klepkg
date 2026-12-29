@@ -5,7 +5,7 @@ Status: initial implementation complete, including bundle-local package naming, 
 Settled decisions:
 
 - Implementation language is **Go**, released as a static binary (`CGO_ENABLED=0`) for `linux/amd64` and `linux/arm64`.
-- The tool is distributed as an architecture-specific static binary verified by SHA-256; see `../kle-oss-bundle/TODO.md` for the bootstrap contract.
+- The tool is distributed as an architecture-specific static binary verified by SHA-256; see `docs/wrapper.md` for the wrapper/bootstrap contract.
 - CLI surface: `init`, `configure`, `check`, `plan`, `build`, `dist`, `clean`, `schema [bundle|info|arg|bundle-config]` (`--version` and `--help` included).
 - Shared decisions and deferrals collected from the three TODOs are recorded in `docs/design.md` §16; this file lists tool-specific tasks only.
 

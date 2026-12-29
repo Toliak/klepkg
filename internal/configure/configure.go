@@ -3,6 +3,7 @@ package configure
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,8 +14,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/toliak/klepkg/internal/layout"
 	"github.com/toliak/klepkg/internal/loader"
 	"github.com/toliak/klepkg/internal/model"
+	"github.com/toliak/klepkg/internal/secretstore"
 )
 
 type Options struct {
@@ -212,12 +215,6 @@ func readLine(reader *bufio.Reader) (string, error) {
 
 func writeSecrets(root string, values map[string]string) error {
 	dir := secretsDir(root)
-	if len(values) == 0 {
-		if err := os.RemoveAll(dir); err != nil {
-			return fmt.Errorf("remove %s: %w", dir, err)
-		}
-		return nil
-	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
@@ -227,10 +224,16 @@ func writeSecrets(root string, values map[string]string) error {
 		if !loader.ValidVariableRef(key) || !strings.Contains(key, "/") {
 			return fmt.Errorf("invalid secret variable %q", key)
 		}
-		if err := writeSecretFile(secretPath(root, key), []byte(values[key])); err != nil {
+		if err := secretstore.WriteFile(secretPath(root, key), []byte(values[key])); err != nil {
 			return err
 		}
 	}
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("inspect %s: %w", dir, err)
+	}
+	reserved := filepath.Join(dir, layout.GitSecretsDirName)
 	var staleFiles []string
 	var dirs []string
 	if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
@@ -238,6 +241,12 @@ func writeSecrets(root string, values map[string]string) error {
 			return walkErr
 		}
 		if p == dir {
+			return nil
+		}
+		if p == reserved {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		if d.IsDir() {
@@ -268,55 +277,20 @@ func writeSecrets(root string, values map[string]string) error {
 			}
 		}
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("set permissions on %s: %w", dir, err)
-	}
-	return nil
-}
-
-func writeSecretFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create %s: %w", dir, err)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("set permissions on %s: %w", dir, err)
-	}
-	if err := os.Chmod(filepath.Dir(dir), 0o700); err != nil {
-		return fmt.Errorf("set permissions on %s: %w", filepath.Dir(dir), err)
-	}
-	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
-		if info, statErr := os.Stat(path); statErr == nil && info.Mode().Perm() != 0o600 {
-			if err := os.Chmod(path, 0o600); err != nil {
-				return fmt.Errorf("set permissions on %s: %w", path, err)
-			}
+	if len(values) == 0 {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("read %s: %w", dir, err)
 		}
-		return nil
+		if err == nil && len(entries) == 0 {
+			if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove %s: %w", dir, err)
+			}
+			return nil
+		}
 	}
-	tmp, err := os.CreateTemp(dir, ".secret-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temporary file for %s: %w", path, err)
-	}
-	tmpName := tmp.Name()
-	discard := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		discard()
-		return fmt.Errorf("set permissions on %s: %w", tmpName, err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		discard()
-		return fmt.Errorf("write %s: %w", tmpName, err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("close %s: %w", tmpName, err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("replace %s: %w", path, err)
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("set permissions on %s: %w", dir, err)
 	}
 	return nil
 }

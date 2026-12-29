@@ -22,6 +22,7 @@ Schemas remain the authoritative structural definition:
 | `packages/<dir>/overlay/` | Optional Podman build context |
 | `.klepkg/tool/klepkg` | Downloaded, verified tool binary |
 | `.klepkg/secrets/<local-package>/<ARG>` | Raw secret files, mode `0600`, directories `0700` |
+| `.klepkg/secrets/_git/<url-hash>/` | Stored HTTPS git credentials (`source`, `method`, `username`, `secret`), mode `0600` files and `0700` directories |
 | `.klepkg/repos/` | Materialized external repositories and child bundles |
 
 ## `bundle.yaml`
@@ -211,7 +212,7 @@ the one written in the consuming package's `INFO.yaml`.
 
 | Command | Flags | Notes |
 |---|---|---|
-| `init` | `--root <dir>`, `--update` | Materializes repositories and child bundles; writes `repositories.lock`. Only command that may fetch repositories. |
+| `init` | `--root <dir>`, `--update` | Materializes repositories and child bundles; prompts for and stores HTTPS git credentials when needed; writes `repositories.lock`. Only command that may fetch repositories. |
 | `configure` | `--root <dir>`, `--defaults`, `--answers <file>` | Offline and Podman-free; writes non-secret overrides and secret files. |
 | `check` | `--root <dir>` | Read-only, offline, no Podman. |
 | `plan` | `--root <dir>`, `--package`, `--target`, `--build-environment`, `--jobs` | Same selection as `build`; prints operations without writing or executing. |

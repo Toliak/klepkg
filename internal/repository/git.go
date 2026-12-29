@@ -13,6 +13,9 @@ import (
 	git "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/config"
 	"github.com/go-git/go-git/v6/plumbing"
+	"github.com/go-git/go-git/v6/plumbing/client"
+	transport "github.com/go-git/go-git/v6/plumbing/transport"
+	xhttp "github.com/go-git/go-git/v6/plumbing/transport/http"
 
 	"github.com/toliak/klepkg/internal/model"
 )
@@ -22,27 +25,51 @@ var (
 	credentialURL = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
 )
 
+// Auth holds HTTP basic authentication credentials for a git source.
+// Token authentication uses the same basic-auth transport with the token as
+// the password.
+type Auth struct {
+	Username string
+	Password string
+}
+
+// IsAuthError reports whether err represents an HTTP authentication or
+// authorization failure that may be resolved by supplying credentials.
+func IsAuthError(err error) bool {
+	return errors.Is(err, transport.ErrAuthenticationRequired) || errors.Is(err, transport.ErrAuthorizationFailed)
+}
+
 // Materialize makes a git repository available under <root>/.klepkg/repos/<name>
 // and checks out the requested or locked revision. When useLock is set the
 // locked commit is authoritative and a moved ref is not followed.
-func Materialize(ctx context.Context, root, name string, repo model.Repository, locked model.LockedRepository, useLock bool) (model.LockedRepository, error) {
+func Materialize(ctx context.Context, root, name string, repo model.Repository, locked model.LockedRepository, useLock bool, auth *Auth) (model.LockedRepository, error) {
 	dir, err := PackageDir(root, name)
 	if err != nil {
 		return model.LockedRepository{}, err
 	}
-	return MaterializeAt(ctx, dir, repo, locked, useLock)
+	return MaterializeAt(ctx, dir, repo, locked, useLock, auth)
 }
 
 // MaterializeAt materializes a git repository at an explicit workspace
 // directory and checks out the requested or locked revision.
-func MaterializeAt(ctx context.Context, dir string, repo model.Repository, locked model.LockedRepository, useLock bool) (model.LockedRepository, error) {
+func MaterializeAt(ctx context.Context, dir string, repo model.Repository, locked model.LockedRepository, useLock bool, auth *Auth) (entry model.LockedRepository, err error) {
+	if auth != nil && auth.Password != "" {
+		defer func() {
+			if err != nil {
+				err = redactError(err, auth.Password)
+			}
+		}()
+	}
 	url := repo.URL
+	if err := ValidateURL(url); err != nil {
+		return model.LockedRepository{}, err
+	}
 	ref := normalizeRef(repo.Ref)
 	if err := validateRef(ref); err != nil {
 		return model.LockedRepository{}, err
 	}
 
-	if err := ensureClone(ctx, dir, url); err != nil {
+	if err := ensureClone(ctx, dir, url, auth); err != nil {
 		return model.LockedRepository{}, err
 	}
 
@@ -52,11 +79,11 @@ func MaterializeAt(ctx context.Context, dir string, repo model.Repository, locke
 			return model.LockedRepository{}, fmt.Errorf("lock entry has invalid commit %q", locked.Commit)
 		}
 		if !hasCommit(ctx, dir, url, commit) {
-			if err := fetch(ctx, dir, url); err != nil {
+			if err := fetch(ctx, dir, url, auth); err != nil {
 				return model.LockedRepository{}, err
 			}
 			if !hasCommit(ctx, dir, url, commit) {
-				if err := fetchCommit(ctx, dir, url, commit); err != nil || !hasCommit(ctx, dir, url, commit) {
+				if err := fetchCommit(ctx, dir, url, commit, auth); err != nil || !hasCommit(ctx, dir, url, commit) {
 					return model.LockedRepository{}, fmt.Errorf("locked commit %s is not available", commit)
 				}
 			}
@@ -75,11 +102,11 @@ func MaterializeAt(ctx context.Context, dir string, repo model.Repository, locke
 		return entry, nil
 	}
 
-	if err := fetch(ctx, dir, url); err != nil {
+	if err := fetch(ctx, dir, url, auth); err != nil {
 		return model.LockedRepository{}, err
 	}
 	if ref == "HEAD" {
-		_ = setOriginHead(ctx, dir, url)
+		_ = setOriginHead(ctx, dir, url, auth)
 	}
 	commit, err := resolveRef(ctx, dir, url, ref)
 	if err != nil {
@@ -91,7 +118,7 @@ func MaterializeAt(ctx context.Context, dir string, repo model.Repository, locke
 	return model.LockedRepository{Source: url, Ref: ref, Commit: commit}, nil
 }
 
-func ensureClone(ctx context.Context, dir, url string) error {
+func ensureClone(ctx context.Context, dir, url string, auth *Auth) error {
 	info, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -99,10 +126,11 @@ func ensureClone(ctx context.Context, dir, url string) error {
 			return fmt.Errorf("create %s: %w", filepath.Dir(dir), err)
 		}
 		if _, err := git.PlainCloneContext(contextOf(ctx), dir, &git.CloneOptions{
-			URL:        transportURL(url),
-			RemoteName: git.DefaultRemoteName,
-			NoCheckout: true,
-			Tags:       git.AllTags,
+			URL:           transportURL(url),
+			ClientOptions: clientOptions(auth),
+			RemoteName:    git.DefaultRemoteName,
+			NoCheckout:    true,
+			Tags:          git.AllTags,
 		}); err != nil {
 			_ = os.RemoveAll(dir)
 			return sanitized("clone repository", url, err)
@@ -149,16 +177,17 @@ func ensureOrigin(dir, url string) error {
 	return nil
 }
 
-func fetch(ctx context.Context, dir, url string) error {
+func fetch(ctx context.Context, dir, url string, auth *Auth) error {
 	r, err := git.PlainOpen(dir)
 	if err != nil {
 		return sanitized("fetch repository", url, err)
 	}
 	err = r.FetchContext(contextOf(ctx), &git.FetchOptions{
-		RemoteName: git.DefaultRemoteName,
-		Force:      true,
-		Prune:      true,
-		Tags:       git.AllTags,
+		RemoteName:    git.DefaultRemoteName,
+		ClientOptions: clientOptions(auth),
+		Force:         true,
+		Prune:         true,
+		Tags:          git.AllTags,
 	})
 	if errors.Is(err, git.NoErrAlreadyUpToDate) {
 		return nil
@@ -169,26 +198,27 @@ func fetch(ctx context.Context, dir, url string) error {
 	return nil
 }
 
-func fetchCommit(ctx context.Context, dir, url, commit string) error {
+func fetchCommit(ctx context.Context, dir, url, commit string, auth *Auth) error {
 	r, err := git.PlainOpen(dir)
 	if err != nil {
 		return sanitized("fetch commit", url, err)
 	}
 	if len(commit) == 40 || len(commit) == 64 {
 		err := r.FetchContext(contextOf(ctx), &git.FetchOptions{
-			RemoteName: git.DefaultRemoteName,
-			RefSpecs:   []config.RefSpec{config.RefSpec("+" + commit + ":refs/klepkg/fetch/" + commit)},
-			Force:      true,
-			Tags:       git.AllTags,
+			RemoteName:    git.DefaultRemoteName,
+			ClientOptions: clientOptions(auth),
+			RefSpecs:      []config.RefSpec{config.RefSpec("+" + commit + ":refs/klepkg/fetch/" + commit)},
+			Force:         true,
+			Tags:          git.AllTags,
 		})
 		if err == nil || errors.Is(err, git.NoErrAlreadyUpToDate) {
 			return nil
 		}
 	}
-	return fetch(ctx, dir, url)
+	return fetch(ctx, dir, url, auth)
 }
 
-func setOriginHead(ctx context.Context, dir, url string) error {
+func setOriginHead(ctx context.Context, dir, url string, auth *Auth) error {
 	r, err := git.PlainOpen(dir)
 	if err != nil {
 		return sanitized("set origin HEAD", url, err)
@@ -197,7 +227,7 @@ func setOriginHead(ctx context.Context, dir, url string) error {
 	if err != nil {
 		return sanitized("set origin HEAD", url, err)
 	}
-	refs, err := remote.ListContext(contextOf(ctx), &git.ListOptions{})
+	refs, err := remote.ListContext(contextOf(ctx), &git.ListOptions{ClientOptions: clientOptions(auth)})
 	if err != nil {
 		return sanitized("set origin HEAD", url, err)
 	}
@@ -338,8 +368,32 @@ func transportURL(url string) string {
 	return (&urlpkg.URL{Scheme: "file", Path: filepath.ToSlash(url)}).String()
 }
 
+func clientOptions(auth *Auth) []client.Option {
+	if auth == nil {
+		return nil
+	}
+	return []client.Option{
+		client.WithHTTPAuth(&xhttp.BasicAuth{Username: auth.Username, Password: auth.Password}),
+	}
+}
+
+type redactedError struct {
+	message string
+	cause   error
+}
+
+func (e *redactedError) Error() string { return e.message }
+func (e *redactedError) Unwrap() error { return e.cause }
+
+func redactError(err error, secret string) error {
+	if err == nil || secret == "" {
+		return err
+	}
+	return &redactedError{message: redact(err.Error(), secret), cause: err}
+}
+
 func sanitized(op, url string, err error) error {
-	return fmt.Errorf("%s: %s", op, redact(err.Error(), url))
+	return &redactedError{message: fmt.Sprintf("%s: %s", op, redact(err.Error(), url)), cause: err}
 }
 
 func redact(text, secret string) string {

@@ -13,7 +13,7 @@ klepkg gives you the undeniable urge to package it.
 Run these on the host from a bundle root, or pass `--root <dir>`:
 
 ```sh
-klepkg init [--update]          # materialize repositories and write the lock
+klepkg init [--update]          # materialize repositories, prompt for HTTPS credentials if needed, write lock
 klepkg configure [--defaults]   # collect environment values
 klepkg check                    # validate offline; no writes or Podman
 klepkg plan [--package <name>] [--target <platform|all>]  # inspect without executing

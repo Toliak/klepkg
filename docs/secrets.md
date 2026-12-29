@@ -55,6 +55,24 @@ trimming. Secrets must never appear in `bundle-config.yaml`; configured secret
 values cannot flow into non-secret values, environment fields, ARGs, logs, or
 manifests.
 
+## Git repository credentials
+
+Authenticated HTTPS git repositories use the same ignored secret store. When
+`klepkg init` needs to clone or fetch a repository whose URL requires
+authentication, it prompts for HTTPS token or username/password credentials,
+verifies them by completing materialization, and stores them only after
+success under `.klepkg/secrets/_git/<sha256-of-url>/` (`source`, `method`,
+`username`, `secret`) with `0600` file and `0700` directory permissions. Later
+runs reuse the stored credential without prompting; if stored credentials are
+rejected, interactive `init` prompts for a replacement. Non-interactive runs
+with no input fail without writing `repositories.lock`.
+
+Repository URLs in `bundle.yaml` must not embed credentials, and locks record
+only credential-free source URLs and commits. Credentials are sent only to the
+configured repository origin, never written into `.git/config` or logs, and
+survive `configure` and `clean`. `configure` preserves the `_git` namespace while
+managing package secrets.
+
 ## Mount it in the Containerfile
 
 ```dockerfile

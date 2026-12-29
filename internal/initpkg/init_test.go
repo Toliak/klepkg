@@ -107,7 +107,7 @@ func TestRunDoesNotWriteLockOnFailure(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "repositories.lock"), existing)
 	writeTestFile(t, filepath.Join(root, "bundle.yaml"), "schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  debian-amd64:\n    build_platform: linux/amd64\n    family: debian\n    base_image: docker.io/library/debian:latest\nrepositories:\n  bad:\n    type: git\n    url: /nonexistent/repository\n    ref: HEAD\n\n")
 
-	if err := Run(root, false, io.Discard); err == nil {
+	if err := Run(root, false, strings.NewReader(""), io.Discard); err == nil {
 		t.Fatal("expected git materialization failure")
 	}
 	got, err := os.ReadFile(filepath.Join(root, "repositories.lock"))
@@ -129,7 +129,7 @@ func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
 		"schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  debian-amd64:\n    build_platform: linux/amd64\n    family: debian\n    base_image: docker.io/library/debian:latest\nrepositories:\n  demo:\n    type: git\n    url: \""+src+"\"\n    ref: v1\n\n")
 
-	if err := Run(root, false, io.Discard); err != nil {
+	if err := Run(root, false, strings.NewReader(""), io.Discard); err != nil {
 		t.Fatalf("initial run: %v", err)
 	}
 	checkout := filepath.Join(root, ".klepkg", "repos", "demo")
@@ -146,7 +146,7 @@ func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
 		t.Fatal("source commit did not advance")
 	}
 
-	if err := Run(root, false, io.Discard); err != nil {
+	if err := Run(root, false, strings.NewReader(""), io.Discard); err != nil {
 		t.Fatalf("locked run: %v", err)
 	}
 	if got := headCommit(t, checkout); got != first.String() {
@@ -156,7 +156,7 @@ func TestRunHonorsLockAndDoesNotFollowMovedRef(t *testing.T) {
 		t.Fatalf("locked run rewrote commit: %s, want %s", got, first.String())
 	}
 
-	if err := Run(root, true, io.Discard); err != nil {
+	if err := Run(root, true, strings.NewReader(""), io.Discard); err != nil {
 		t.Fatalf("update run: %v", err)
 	}
 	if got := headCommit(t, checkout); got != second.String() {
@@ -186,7 +186,7 @@ func TestRunMaterializesSHA256Repository(t *testing.T) {
 			writeTestFile(t, filepath.Join(root, "bundle.yaml"),
 				"schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  debian-amd64:\n    build_platform: linux/amd64\n    family: debian\n    base_image: docker.io/library/debian:latest\nrepositories:\n  demo:\n    type: git\n    url: \""+repoURL+"\"\n    ref: v1\n\n")
 
-			if err := Run(root, false, io.Discard); err != nil {
+			if err := Run(root, false, strings.NewReader(""), io.Discard); err != nil {
 				t.Fatalf("initial run: %v", err)
 			}
 			checkout := filepath.Join(root, ".klepkg", "repos", "demo")
@@ -210,7 +210,7 @@ func TestRunMaterializesSHA256Repository(t *testing.T) {
 				t.Fatal("source commit did not advance")
 			}
 
-			if err := Run(root, false, io.Discard); err != nil {
+			if err := Run(root, false, strings.NewReader(""), io.Discard); err != nil {
 				t.Fatalf("locked run: %v", err)
 			}
 			if got := headCommit(t, checkout); got != first.String() {
@@ -220,7 +220,7 @@ func TestRunMaterializesSHA256Repository(t *testing.T) {
 				t.Fatalf("locked run rewrote commit: %s, want %s", got, first.String())
 			}
 
-			if err := Run(root, true, io.Discard); err != nil {
+			if err := Run(root, true, strings.NewReader(""), io.Discard); err != nil {
 				t.Fatalf("update run: %v", err)
 			}
 			if got := headCommit(t, checkout); got != second.String() {
@@ -252,7 +252,7 @@ func TestRunWithoutGitInPath(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
 		"schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  debian-amd64:\n    build_platform: linux/amd64\n    family: debian\n    base_image: docker.io/library/debian:latest\nrepositories:\n  demo:\n    type: git\n    url: \"file://"+src+"\"\n    ref: HEAD\n\n")
 
-	if err := Run(root, false, io.Discard); err != nil {
+	if err := Run(root, false, strings.NewReader(""), io.Discard); err != nil {
 		t.Fatalf("run without git on PATH: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "repositories.lock")); err != nil {
@@ -309,7 +309,7 @@ func TestRunRecursivelyMaterializesComposedBundlesAndRepositories(t *testing.T) 
 	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
 		"schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  alpine:\n    build_platform: linux/amd64\n    family: alpine\n    base_image: img\nrepositories: {}\nbundles:\n  child:\n    type: git\n    url: \""+childSrc+"\"\n    ref: HEAD\n    packages:\n      - name: app\n        local_name: child-app\n")
 
-	if err := Run(root, false, io.Discard); err != nil {
+	if err := Run(root, false, strings.NewReader(""), io.Discard); err != nil {
 		t.Fatalf("initial recursive init: %v", err)
 	}
 	lock := readLock(t, root)
@@ -331,13 +331,13 @@ func TestRunRecursivelyMaterializesComposedBundlesAndRepositories(t *testing.T) 
 	}
 
 	pkgSecond := commitPath(t, pkgRepo, pkgSrc, "file.txt", "pkg two\n", "pkg two")
-	if err := Run(root, false, io.Discard); err != nil {
+	if err := Run(root, false, strings.NewReader(""), io.Discard); err != nil {
 		t.Fatalf("locked recursive init: %v", err)
 	}
 	if got := readLock(t, root).Bundles["child"].Repositories["pkgs"].Commit; got != pkgFirst.String() {
 		t.Fatalf("locked init followed moved nested ref: %s", got)
 	}
-	if err := Run(root, true, io.Discard); err != nil {
+	if err := Run(root, true, strings.NewReader(""), io.Discard); err != nil {
 		t.Fatalf("recursive update: %v", err)
 	}
 	if got := readLock(t, root).Bundles["child"].Repositories["pkgs"].Commit; got != pkgSecond.String() {
@@ -360,7 +360,7 @@ func TestRunRejectsComposedBundleCycle(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "bundle.yaml"),
 		"schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  env:\n    build_platform: linux/amd64\n    family: debian\n    base_image: img\nrepositories: {}\nbundles:\n  a:\n    type: git\n    url: \""+aSrc+"\"\n    ref: HEAD\n    packages:\n      - name: lib\n")
-	if err := Run(root, false, io.Discard); err == nil || !strings.Contains(err.Error(), "cycle") {
+	if err := Run(root, false, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "cycle") {
 		t.Fatalf("expected composition cycle error, got %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "repositories.lock")); !os.IsNotExist(err) {
