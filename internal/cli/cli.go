@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/toliak/klepkg/internal/build"
+	"github.com/toliak/klepkg/internal/complete"
 	"github.com/toliak/klepkg/internal/configure"
 	"github.com/toliak/klepkg/internal/initpkg"
 	"github.com/toliak/klepkg/internal/resolve"
@@ -45,62 +46,50 @@ func (r Runner) Run(args []string) int {
 	}
 
 	switch args[0] {
-	case "init":
-		return r.runInit(args[1:])
-	case "configure":
-		return r.runConfigure(args[1:])
-	case "check":
-		return r.runCheck(args[1:])
-	case "build":
-		return r.runBuild(args[1:])
-	case "dist":
-		return r.runDist(args[1:])
-	case "clean":
-		return r.runClean(args[1:])
-	case "plan":
-		return r.runPlan(args[1:])
-	case "schema":
-		return r.runSchema(args[1:])
+	case "__complete":
+		return r.runComplete(args[1:])
 	case "--version", "version":
 		fmt.Fprintln(r.Stdout, r.Version)
 		return ExitOK
 	case "--help", "-h", "help":
 		r.usage()
 		return ExitOK
-	default:
-		fmt.Fprintf(r.Stderr, "klepkg: unknown command %q\n", args[0])
-		r.usage()
-		return ExitUsage
 	}
+	for _, spec := range commandSpecs() {
+		if args[0] == spec.Name {
+			return spec.Run(r, args[1:])
+		}
+	}
+	fmt.Fprintf(r.Stderr, "klepkg: unknown command %q\n", args[0])
+	r.usage()
+	return ExitUsage
 }
 
 func (r Runner) usage() {
-	fmt.Fprintln(r.Stdout, `Usage: klepkg <command> [options]
-
-Commands:
-  init        Materialize repositories and write the lock
-  configure   Collect environment values
-  check       Validate the bundle without writing
-  plan        Show the resolved build plan without executing it
-  build       Build selected packages
-  dist        Build and export artifacts into the flat distribution directory
-  clean       Remove build, output, distribution, and legacy generated files
-  schema [bundle|info|arg|bundle-config]  Print an embedded JSON Schema to stdout`)
+	width := 0
+	for _, spec := range commandSpecs() {
+		if len(spec.Synopsis) > width {
+			width = len(spec.Synopsis)
+		}
+	}
+	fmt.Fprintln(r.Stdout, "Usage: klepkg <command> [options]\n\nCommands:")
+	for _, spec := range commandSpecs() {
+		fmt.Fprintf(r.Stdout, "  %-*s  %s\n", width, spec.Synopsis, spec.Summary)
+	}
 }
 
 func (r Runner) runSchema(args []string) int {
-	fs := flag.NewFlagSet("schema", flag.ContinueOnError)
-	fs.SetOutput(r.Stderr)
-	if err := fs.Parse(args); err != nil {
+	fs := newFlagParser("schema", r.Stderr)
+	if err := fs.parse(args); err != nil {
 		return ExitUsage
 	}
 	document := "bundle"
-	if fs.NArg() > 1 {
-		fmt.Fprintf(r.Stderr, "klepkg schema: unexpected argument %q\n", fs.Arg(1))
+	if len(fs.args()) > 1 {
+		fmt.Fprintf(r.Stderr, "klepkg schema: unexpected argument %q\n", fs.args()[1])
 		return ExitUsage
 	}
-	if fs.NArg() == 1 {
-		document = fs.Arg(0)
+	if len(fs.args()) == 1 {
+		document = fs.args()[0]
 	}
 	var data []byte
 	switch document {
@@ -123,32 +112,25 @@ func (r Runner) runSchema(args []string) int {
 }
 
 func (r Runner) runInit(args []string) int {
-	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	fs.SetOutput(r.Stderr)
-	root := fs.String("root", ".", "bundle root")
-	update := fs.Bool("update", false, "refresh locked repository revisions")
-	if err := fs.Parse(args); err != nil {
+	fs := newFlagParser("init", r.Stderr)
+	if err := fs.parse(args); err != nil {
 		return ExitUsage
 	}
-	if err := initpkg.Run(*root, *update, r.Stdin, r.Stdout); err != nil {
+	if err := initpkg.Run(fs.string("root"), fs.boolean("update"), r.Stdin, r.Stdout); err != nil {
 		return r.fail(err)
 	}
 	return ExitOK
 }
 
 func (r Runner) runConfigure(args []string) int {
-	fs := flag.NewFlagSet("configure", flag.ContinueOnError)
-	fs.SetOutput(r.Stderr)
-	root := fs.String("root", ".", "bundle root")
-	defaults := fs.Bool("defaults", false, "use defaults without prompting")
-	answers := fs.String("answers", "", "YAML answers file")
-	if err := fs.Parse(args); err != nil {
+	fs := newFlagParser("configure", r.Stderr)
+	if err := fs.parse(args); err != nil {
 		return ExitUsage
 	}
 	if err := configure.Run(configure.Options{
-		Root:      *root,
-		Defaults:  *defaults,
-		Answers:   *answers,
+		Root:      fs.string("root"),
+		Defaults:  fs.boolean("defaults"),
+		Answers:   fs.string("answers"),
 		Input:     r.Stdin,
 		Output:    r.Stdout,
 		ErrOutput: r.Stderr,
@@ -159,13 +141,11 @@ func (r Runner) runConfigure(args []string) int {
 }
 
 func (r Runner) runCheck(args []string) int {
-	fs := flag.NewFlagSet("check", flag.ContinueOnError)
-	fs.SetOutput(r.Stderr)
-	root := fs.String("root", ".", "bundle root")
-	if err := fs.Parse(args); err != nil {
+	fs := newFlagParser("check", r.Stderr)
+	if err := fs.parse(args); err != nil {
 		return ExitUsage
 	}
-	plan, err := resolve.LoadPlan(*root)
+	plan, err := resolve.LoadPlan(fs.string("root"))
 	if err != nil {
 		return r.fail(err)
 	}
@@ -189,101 +169,60 @@ func (r Runner) executor() build.Executor {
 	}
 }
 
-type selectionFlags struct {
-	root   *string
-	pkg    *string
-	target *string
-	env    *string
-	jobs   *int
-}
-
-func addSelectionFlags(fs *flag.FlagSet, withPackage bool) selectionFlags {
-	flags := selectionFlags{
-		root:   fs.String("root", ".", "bundle root"),
-		target: fs.String("target", "", "artifact target (default bundle default_target; all for every target)"),
-		env:    fs.String("build-environment", "", "explicit build environment"),
-		jobs:   fs.Int("jobs", 0, "maximum parallel builds (default available CPUs)"),
-	}
-	if withPackage {
-		flags.pkg = fs.String("package", "", "local package name (default all packages)")
-	}
-	return flags
-}
-
-func (f selectionFlags) options() build.Options {
-	opts := build.Options{
-		Target:           *f.target,
-		BuildEnvironment: *f.env,
-		Jobs:             *f.jobs,
-	}
-	if f.pkg != nil {
-		opts.Package = *f.pkg
-	}
-	return opts
-}
-
 func (r Runner) runPlan(args []string) int {
-	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
-	fs.SetOutput(r.Stderr)
-	flags := addSelectionFlags(fs, true)
-	if err := fs.Parse(args); err != nil {
+	fs := newFlagParser("plan", r.Stderr)
+	if err := fs.parse(args); err != nil {
 		return ExitUsage
 	}
-	plan, err := resolve.LoadPlan(*flags.root)
+	plan, err := resolve.LoadPlan(fs.string("root"))
 	if err != nil {
 		return r.fail(err)
 	}
 	r.printWarnings(plan.Warnings)
-	if err := r.executor().Plan(plan, flags.options()); err != nil {
+	if err := r.executor().Plan(plan, fs.buildOptions()); err != nil {
 		return r.fail(err)
 	}
 	return ExitOK
 }
 
 func (r Runner) runBuild(args []string) int {
-	fs := flag.NewFlagSet("build", flag.ContinueOnError)
-	fs.SetOutput(r.Stderr)
-	flags := addSelectionFlags(fs, true)
-	if err := fs.Parse(args); err != nil {
+	fs := newFlagParser("build", r.Stderr)
+	if err := fs.parse(args); err != nil {
 		return ExitUsage
 	}
-	plan, err := resolve.LoadPlan(*flags.root)
+	plan, err := resolve.LoadPlan(fs.string("root"))
 	if err != nil {
 		return r.fail(err)
 	}
 	r.printWarnings(plan.Warnings)
-	if err := r.executor().Build(plan, flags.options()); err != nil {
+	if err := r.executor().Build(plan, fs.buildOptions()); err != nil {
 		return r.fail(err)
 	}
 	return ExitOK
 }
 
 func (r Runner) runDist(args []string) int {
-	fs := flag.NewFlagSet("dist", flag.ContinueOnError)
-	fs.SetOutput(r.Stderr)
-	flags := addSelectionFlags(fs, false)
-	if err := fs.Parse(args); err != nil {
+	fs := newFlagParser("dist", r.Stderr)
+	if err := fs.parse(args); err != nil {
 		return ExitUsage
 	}
-	plan, err := resolve.LoadPlan(*flags.root)
+	plan, err := resolve.LoadPlan(fs.string("root"))
 	if err != nil {
 		return r.fail(err)
 	}
 	r.printWarnings(plan.Warnings)
-	if err := r.executor().Dist(plan, flags.options()); err != nil {
+	if err := r.executor().Dist(plan, fs.buildOptions()); err != nil {
 		return r.fail(err)
 	}
 	return ExitOK
 }
 
 func (r Runner) runClean(args []string) int {
-	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
-	fs.SetOutput(r.Stderr)
-	root := fs.String("root", ".", "bundle root")
-	if err := fs.Parse(args); err != nil {
+	fs := newFlagParser("clean", r.Stderr)
+	if err := fs.parse(args); err != nil {
 		return ExitUsage
 	}
-	if err := build.Clean(*root); err != nil {
+	if err := build.Clean(fs.string("root")); err != nil {
 		return r.fail(err)
 	}
 	return ExitOK
@@ -298,4 +237,38 @@ func (r Runner) printWarnings(warnings []string) {
 func (r Runner) fail(err error) int {
 	fmt.Fprintf(r.Stderr, "klepkg: %v\n", err)
 	return ExitError
+}
+
+func (r Runner) runComplete(args []string) int {
+	fs := flag.NewFlagSet("__complete", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	root := fs.String("root", ".", "bundle root")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
+		return ExitOK
+	}
+	for _, value := range complete.Values(*root, fs.Arg(0)) {
+		if _, err := fmt.Fprintln(r.Stdout, value); err != nil {
+			return ExitError
+		}
+	}
+	return ExitOK
+}
+
+func (r Runner) runCompletion(args []string) int {
+	fs := newFlagParser("completion", r.Stderr)
+	if err := fs.parse(args); err != nil {
+		return ExitUsage
+	}
+	if len(fs.args()) != 1 {
+		fmt.Fprintln(r.Stderr, "klepkg completion: expected shell (zsh)")
+		return ExitUsage
+	}
+	if shell := fs.args()[0]; shell != "zsh" {
+		fmt.Fprintf(r.Stderr, "klepkg completion: unsupported shell %q (want zsh)\n", shell)
+		return ExitUsage
+	}
+	if _, err := io.WriteString(r.Stdout, zshCompletionScript(commandSpecs())); err != nil {
+		return r.fail(err)
+	}
+	return ExitOK
 }

@@ -12,6 +12,7 @@ by invoking the `klepkg` binary directly (`--root <dir>` selects a bundle root).
 ./klepkgw dist [--target <platform|all>] [--build-environment <name>] [--jobs <n>]
 ./klepkgw clean
 ./klepkgw schema [bundle|info|arg|bundle-config]
+./klepkgw completion zsh
 ```
 
 `./klepkgw` passes every command and argument directly to `klepkg`; there are

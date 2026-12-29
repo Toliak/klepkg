@@ -202,6 +202,15 @@ func validateRenameTargets(bundlePath, scope string, rules map[string]string, lo
 
 // Load reads and strictly validates the bundle-level files under root.
 func Load(root string) (*Bundle, error) {
+	return load(root, true)
+}
+
+// LoadMetadata reads bundle metadata without reading secret values.
+func LoadMetadata(root string) (*Bundle, error) {
+	return load(root, false)
+}
+
+func load(root string, withSecrets bool) (*Bundle, error) {
 	b, err := LoadDeclarative(root)
 	if err != nil {
 		return nil, err
@@ -219,9 +228,11 @@ func Load(root string) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	b.SecretValues, err = LoadSecretValues(root)
-	if err != nil {
-		return nil, err
+	if withSecrets {
+		b.SecretValues, err = LoadSecretValues(root)
+		if err != nil {
+			return nil, err
+		}
 	}
 	composition, err := LoadComposition(b)
 	if err != nil {

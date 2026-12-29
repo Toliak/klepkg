@@ -21,6 +21,7 @@ klepkg build [--package <name>] [--target <platform|all>] [--build-environment <
 klepkg dist [--target <platform|all>] [--build-environment <name>] [--jobs <n>]
 klepkg clean
 klepkg schema [bundle|info|arg|bundle-config]  # print an embedded JSON Schema to stdout
+klepkg completion zsh           # print zsh completion code to stdout
 klepkg --version
 ```
 
@@ -28,6 +29,20 @@ A bundle exposes the same workflow through `./klepkgw`, which passes every
 command and argument directly to the tool. The wrapper lazily acquires the
 pinned `klepkg` binary when needed; there are no bundle-specific wrapper
 commands.
+
+## Zsh completion
+
+Install the generated completion function in a directory on your zsh `fpath`:
+
+```sh
+mkdir -p ~/.zsh/completions
+klepkg completion zsh > ~/.zsh/completions/_klepkg
+```
+
+The completion covers `klepkg` and `./klepkgw`, including commands, options,
+and bundle-specific package, target, and build-environment names. Wrapper
+completion uses only an already-cached `.klepkg/tool/klepkg` for dynamic values
+and never downloads the tool. Regenerate the file after upgrading `klepkg`.
 
 ## Documentation
 

@@ -220,6 +220,7 @@ the one written in the consuming package's `INFO.yaml`.
 | `dist` | `--root <dir>`, `--target`, `--build-environment`, `--jobs` | Builds and atomically replaces `paths.dist`; no `--package`. |
 | `clean` | `--root <dir>` | Removes build/out/dist and legacy `.klepkg/generated/`; preserves tool, secrets, repos, and exported Podman images. |
 | `schema` | `[bundle\|info\|arg\|bundle-config]` | Prints an embedded JSON Schema to stdout. |
+| `completion` | `zsh` | Prints a zsh completion function to stdout; offline, read-only, no Podman. Covers `klepkg` and `klepkgw`; wrapper dynamic values use only a cached tool. |
 | `--version`, `--help` | — | Version and usage. |
 
 Configure env vars: `KLEPKG_<LOCAL>__<ARG>` or `KLEPKG_<ARG>`, uppercased with
