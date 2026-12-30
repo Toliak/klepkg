@@ -73,7 +73,7 @@ func (e Executor) Build(plan *model.Plan, opts Options) error {
 func (e Executor) exportOCI(roots []*nodeData) error {
 	ctx := e.context()
 	for _, nd := range roots {
-		if nd.Node.OCIReference == "" || len(nd.Artifacts) != 1 {
+		if !nd.Node.Exported || nd.Node.OCIReference == "" || len(nd.Artifacts) != 1 {
 			continue
 		}
 		archive := filepath.Join(nd.Pub, filepath.FromSlash(nd.Artifacts[0].PublishedRel))

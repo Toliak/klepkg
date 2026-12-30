@@ -67,6 +67,9 @@ func (e Executor) distAfterBuild(prepared *preparedPlan, sel *selection, jobs in
 		}
 	}()
 	for _, nd := range sel.Roots {
+		if !nd.Node.Exported {
+			continue
+		}
 		for _, export := range nd.Exports {
 			info, statErr := os.Stat(export.Source)
 			if statErr != nil || !info.Mode().IsRegular() {

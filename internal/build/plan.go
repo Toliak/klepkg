@@ -594,6 +594,9 @@ func validateExportNames(nodes []*nodeData) error {
 	}
 	seen := map[string]exportOwner{}
 	for _, nd := range nodes {
+		if !nd.Node.Exported {
+			continue
+		}
 		key := nd.Node.Target + "\x00" + nd.Node.LocalName
 		nodeNames := map[string]bool{}
 		for _, export := range nd.Exports {

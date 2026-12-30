@@ -1816,3 +1816,88 @@ repositories:
 		assertPlanError(t, root, "duplicate OCI image reference", "localhost/shared-image:1.2.3")
 	})
 }
+
+func TestPackageExportedFlagResolves(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
+    base_image: docker.io/library/debian:latest
+repositories:
+  local:
+    type: local
+    path: packages
+    packages:
+      - name: app
+      - name: helper
+        exported: false
+`)
+	writeComposedPackage(t, root, "packages/helper", "helper", "")
+	writeComposedPackage(t, root, "packages/app", "app", `build_dependencies:
+  - package: helper
+outputs:
+  data:
+    path: /out/data
+`)
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appID := model.NodeID("local", "app", "linux/amd64", "debian-amd64")
+	helperID := model.NodeID("local", "helper", "linux/amd64", "debian-amd64")
+	if !plan.Nodes[appID].Exported {
+		t.Fatal("app should default to exported")
+	}
+	if plan.Nodes[helperID].Exported {
+		t.Fatal("helper should not be exported")
+	}
+}
+
+func TestUnexportedImagePackageHasNoOCIReference(t *testing.T) {
+	root := defaultBundle(t)
+	patchBundle(t, root, `schema: 1
+default_target: linux/amd64
+oci_export:
+  enabled: true
+  prefix: localhost/
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
+    base_image: docker.io/library/debian:latest
+repositories:
+  local:
+    type: local
+    path: packages
+    packages:
+      - name: app
+      - name: internal
+        exported: false
+`)
+	writeFile(t, root, "packages/internal/INFO.yaml", `schema: 1
+name: internal
+version: 1.0.0
+output_type: image
+outputs:
+  image:
+    mode: image
+    name: internal-image
+containerfiles:
+  - file: Containerfile
+    family: debian
+    artifact_platforms: [linux/amd64]
+    build_platforms: [linux/amd64]
+`)
+	writeFile(t, root, "packages/internal/Containerfile", "FROM scratch\n")
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := model.NodeID("local", "internal", "linux/amd64", "debian-amd64")
+	if got := plan.Nodes[id].OCIReference; got != "" {
+		t.Fatalf("unexported image OCI reference = %q, want empty", got)
+	}
+}

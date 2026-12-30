@@ -36,7 +36,7 @@ func (e Executor) Plan(plan *model.Plan, opts Options) error {
 		writeNodePlan(out, nd)
 	}
 	for _, root := range sel.Roots {
-		if root.Node.OCIReference == "" || len(root.Artifacts) != 1 {
+		if !root.Node.Exported || root.Node.OCIReference == "" || len(root.Artifacts) != 1 {
 			continue
 		}
 		fmt.Fprintf(out, "dist oci export:\n  podman load -i %s\n  podman tag %s %s\n",
@@ -55,13 +55,20 @@ func writeNodePlan(w io.Writer, nd *nodeData) {
 	fmt.Fprintf(w, "  target: %s\n", node.Target)
 	fmt.Fprintf(w, "  build environment: %s (build platform %s)\n", node.BuildEnvironment, node.BuildPlatform)
 	fmt.Fprintf(w, "  output type: %s\n", node.OutputType)
+	if !node.Exported {
+		fmt.Fprintln(w, "  exported: false")
+	}
 	fmt.Fprintf(w, "  containerfile: %s\n", nd.Containerfile)
 	fmt.Fprintf(w, "  work: %s\n", nd.Work)
 	fmt.Fprintf(w, "  output: %s\n", nd.Pub)
 	if len(nd.Artifacts) > 0 {
 		fmt.Fprintln(w, "  artifacts:")
 		for _, artifact := range nd.Artifacts {
-			fmt.Fprintf(w, "    %s: %s -> %s (export %s)\n", artifact.Name, artifact.Mode, artifact.PublishedRel, artifact.ExportName)
+			if node.Exported {
+				fmt.Fprintf(w, "    %s: %s -> %s (export %s)\n", artifact.Name, artifact.Mode, artifact.PublishedRel, artifact.ExportName)
+			} else {
+				fmt.Fprintf(w, "    %s: %s -> %s (not exported)\n", artifact.Name, artifact.Mode, artifact.PublishedRel)
+			}
 		}
 	}
 	if len(nd.Deps) > 0 {

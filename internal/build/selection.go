@@ -123,17 +123,26 @@ func selectDist(prepared *preparedPlan, opts Options) (*selection, error) {
 	groups := map[groupKey][]*nodeData{}
 	if target == "all" {
 		for _, nd := range prepared.Nodes {
+			if !nd.Node.Exported {
+				continue
+			}
 			key := groupKey{nd.Node.Target, nd.Node.LocalName}
 			groups[key] = append(groups[key], nd)
 		}
 	} else {
+		targetExists := false
 		for _, nd := range prepared.Nodes {
-			if nd.Node.Target == target {
-				key := groupKey{nd.Node.Target, nd.Node.LocalName}
-				groups[key] = append(groups[key], nd)
+			if nd.Node.Target != target {
+				continue
 			}
+			targetExists = true
+			if !nd.Node.Exported {
+				continue
+			}
+			key := groupKey{nd.Node.Target, nd.Node.LocalName}
+			groups[key] = append(groups[key], nd)
 		}
-		if len(groups) == 0 {
+		if !targetExists {
 			return nil, fmt.Errorf("unknown target: %s", target)
 		}
 	}

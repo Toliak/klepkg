@@ -54,6 +54,7 @@ func newTestPlan(t *testing.T, root string) *model.Plan {
 		BuildPlatform:    "linux/amd64",
 		Family:           "debian",
 		BaseImage:        "docker.io/library/debian@sha256:abc",
+		Exported:         true,
 		Containerfile:    baseContainerfile,
 		Args: map[string]string{
 			"BASE_IMAGE":            "docker.io/library/debian@sha256:abc",
@@ -78,6 +79,7 @@ func newTestPlan(t *testing.T, root string) *model.Plan {
 		BuildPlatform:    "linux/amd64",
 		Family:           "debian",
 		BaseImage:        "docker.io/library/debian@sha256:abc",
+		Exported:         true,
 		Containerfile:    appContainerfile,
 		Args:             map[string]string{"BASE_IMAGE": "docker.io/library/debian@sha256:abc"},
 		Outputs: map[string]model.Output{
@@ -555,6 +557,7 @@ func imageOnlyPlan(t *testing.T, root string) *model.Plan {
 		BuildPlatform:    "linux/amd64",
 		Family:           "debian",
 		BaseImage:        "docker.io/library/debian@sha256:abc",
+		Exported:         true,
 		OutputType:       model.OutputTypeImage,
 		Containerfile:    containerfile,
 		Args:             map[string]string{"BASE_IMAGE": "docker.io/library/debian@sha256:abc"},
@@ -689,6 +692,7 @@ func imageConsumerPlan(t *testing.T, root string) (*model.Plan, string) {
 		BuildPlatform:    "linux/amd64",
 		Family:           "debian",
 		BaseImage:        "docker.io/library/debian@sha256:abc",
+		Exported:         true,
 		OutputType:       model.OutputTypeImage,
 		Containerfile:    baseCF,
 		Args:             map[string]string{"BASE_IMAGE": "docker.io/library/debian@sha256:abc"},
@@ -708,6 +712,7 @@ func imageConsumerPlan(t *testing.T, root string) (*model.Plan, string) {
 		BuildEnvironment: "production-env",
 		BuildPlatform:    "linux/amd64",
 		Family:           "debian",
+		Exported:         true,
 		OutputType:       model.OutputTypeRootfs,
 		Containerfile:    appCF,
 		Outputs: map[string]model.Output{
@@ -784,5 +789,70 @@ func TestImageBaseUsesBuildKeyNotArchiveBytes(t *testing.T) {
 	appChanged, _ := os.Stat(appStamp)
 	if !baseChanged.ModTime().After(baseAfter.ModTime()) || !appChanged.ModTime().After(appAfter.ModTime()) {
 		t.Fatal("changed image build key did not rebuild base and consumer")
+	}
+}
+
+func TestDistOmitsUnexportedPackageButBuildsDependency(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("fixture selects linux/amd64")
+	}
+	root := t.TempDir()
+	plan := newTestPlan(t, root)
+	baseID := model.NodeID("local", "base", "linux/amd64", "debian-amd64")
+	plan.Nodes[baseID].Exported = false
+	writeFakePodman(t, root)
+	ex := Executor{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	if err := ex.Dist(plan, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "dist", "bin.txt")); err != nil || string(got) != "bin\n" {
+		t.Fatalf("dist/bin.txt = %q, %v", got, err)
+	}
+	for _, name := range []string{"lib.txt", "src.tar.gz"} {
+		if _, err := os.Stat(filepath.Join(root, "dist", name)); !os.IsNotExist(err) {
+			t.Fatalf("unexported package artifact %s present in dist: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "build", "linux-amd64", "debian-amd64", "base", ".stamp")); err != nil {
+		t.Fatalf("unexported dependency was not built: %v", err)
+	}
+	if err := ex.Build(plan, Options{Package: "base"}); err != nil {
+		t.Fatalf("explicit build of unexported package failed: %v", err)
+	}
+	var out bytes.Buffer
+	ex.Stdout = &out
+	if err := ex.Plan(plan, Options{Package: "base"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "exported: false") || !strings.Contains(out.String(), "(not exported)") {
+		t.Fatalf("plan output does not mark package unexported:\n%s", out.String())
+	}
+}
+
+func TestDistOmitsUnexportedImageOCIExport(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("fixture selects linux/amd64")
+	}
+	root := t.TempDir()
+	plan := imageOnlyPlan(t, root)
+	baseID := model.NodeID("local", "base", "linux/amd64", "debian-amd64")
+	plan.Nodes[baseID].Exported = false
+	_, log := writeFakePodman(t, root)
+	ex := Executor{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	if err := ex.Dist(plan, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "dist", "base-1.0.0.oci.tar")); !os.IsNotExist(err) {
+		t.Fatalf("unexported image archive present in dist: %v", err)
+	}
+	got := readLog(t, log)
+	if strings.Contains(got, "load -i ") || strings.Contains(got, "\ntag ") {
+		t.Fatalf("unexported image was exported to OCI storage:\n%s", got)
+	}
+	if err := ex.Build(plan, Options{}); err != nil {
+		t.Fatalf("explicit build of unexported image failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "out", "linux-amd64", "debian-amd64", "base", "image.oci.tar")); err != nil {
+		t.Fatalf("unexported image structured artifact missing: %v", err)
 	}
 }

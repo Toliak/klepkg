@@ -320,6 +320,10 @@
         },
         "rename_dependencies": {
           "$ref": "#/$defs/renames"
+        },
+        "exported": {
+          "type": "boolean",
+          "description": "Whether dist exports this package's artifacts and OCI images; defaults to true."
         }
       }
     },
@@ -363,6 +367,10 @@
           "type": "string",
           "pattern": "^(|[A-Za-z0-9][A-Za-z0-9._-]*)$",
           "description": "Optional parent-local name; empty defaults to name."
+        },
+        "exported": {
+          "type": "boolean",
+          "description": "Whether dist exports this imported package's artifacts and OCI images; defaults to the child package setting."
         }
       }
     },

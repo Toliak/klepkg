@@ -139,7 +139,7 @@ func (r *resolver) resolveOCIExports(nodes map[string]*model.Node) error {
 	sort.Strings(ids)
 	for _, id := range ids {
 		node := nodes[id]
-		if node.OutputType != model.OutputTypeImage {
+		if !node.Exported || node.OutputType != model.OutputTypeImage {
 			continue
 		}
 		if len(node.Outputs) != 1 {
@@ -582,6 +582,7 @@ func (r *resolver) buildNodes(envs map[string]model.BuildEnvironment, envOrder, 
 					BuildEnvironment: envName,
 					BuildPlatform:    env.BuildPlatform,
 					Family:           env.Family,
+					Exported:         r.composed[ref].Exported,
 					OutputType:       info.OutputType,
 					Containerfile:    containerfile,
 					Args:             args,

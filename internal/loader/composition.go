@@ -28,6 +28,7 @@ type ComposedPackage struct {
 	Package             string
 	Dir                 string
 	Scoped              bool
+	Exported            bool
 	AllowedEnvironments []string
 	RenameDependencies  map[string]string
 }
@@ -226,6 +227,7 @@ func (s *loadedScope) loadOwnPackages(lockRepos map[string]model.LockedRepositor
 				Package:             selection.Name,
 				Dir:                 pkgDir,
 				Scoped:              false,
+				Exported:            selection.Exported.OrElse(true),
 				AllowedEnvironments: allowed,
 				RenameDependencies:  renames,
 			}
@@ -409,6 +411,10 @@ func (s *loadedScope) importChild(alias string, ref model.BundleRef, child *load
 	for _, imp := range ref.Packages {
 		childPkg := child.packages[imp.Name]
 		local := pkgMap[imp.Name]
+		exported := childPkg.Exported
+		if imp.Exported.IsPresent() {
+			exported = imp.Exported.Value()
+		}
 		renames := map[string]string{}
 		for childVisible, parentLocal := range pkgMap {
 			renames[childVisible] = parentLocal
@@ -449,6 +455,7 @@ func (s *loadedScope) importChild(alias string, ref model.BundleRef, child *load
 			Package:             childPkg.Package,
 			Dir:                 childPkg.Dir,
 			Scoped:              true,
+			Exported:            exported,
 			AllowedEnvironments: allowed,
 			RenameDependencies:  renames,
 		}

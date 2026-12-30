@@ -44,8 +44,9 @@ type BundleRef struct {
 }
 
 type BundlePackageImport struct {
-	Name      string `yaml:"name"`
-	LocalName string `yaml:"local_name"`
+	Name      string                  `yaml:"name"`
+	LocalName string                  `yaml:"local_name"`
+	Exported  optional.Optional[bool] `yaml:"exported"`
 }
 
 type BundleEnvironmentImport struct {
@@ -76,11 +77,12 @@ type Repository struct {
 }
 
 type BundlePackage struct {
-	Name               string            `yaml:"name"`
-	Path               string            `yaml:"path"`
-	LocalName          string            `yaml:"local_name"`
-	Environments       []string          `yaml:"environments"`
-	RenameDependencies map[string]string `yaml:"rename_dependencies"`
+	Name               string                  `yaml:"name"`
+	Path               string                  `yaml:"path"`
+	LocalName          string                  `yaml:"local_name"`
+	Environments       []string                `yaml:"environments"`
+	RenameDependencies map[string]string       `yaml:"rename_dependencies"`
+	Exported           optional.Optional[bool] `yaml:"exported"`
 }
 
 type LockFile struct {
@@ -206,6 +208,7 @@ type Node struct {
 	Family           string
 	BaseImage        string
 	BaseImageSource  optional.Optional[BaseImageSource]
+	Exported         bool
 	OutputType       string
 	Containerfile    string
 	Args             map[string]string

@@ -36,6 +36,10 @@ func TestValidateBundleAcceptsValidConfiguration(t *testing.T) {
 	if err := ValidateBundle("bundle.yaml", []byte(withOCI)); err != nil {
 		t.Fatalf("valid bundle with oci_export rejected: %v", err)
 	}
+	withExport := strings.Replace(validBundle(), "      - name: app\n", "      - name: app\n        exported: false\n", 1)
+	if err := ValidateBundle("bundle.yaml", []byte(withExport)); err != nil {
+		t.Fatalf("valid bundle with package exported false rejected: %v", err)
+	}
 }
 
 func TestValidateBundleAcceptsNestedPackagePath(t *testing.T) {
@@ -114,6 +118,11 @@ repositories:
 			name: "invalid oci export prefix",
 			body: strings.Replace(validBundle(), "default_target: linux/amd64", "default_target: linux/amd64\noci_export:\n  enabled: true\n  prefix: \"bad prefix\"", 1),
 			want: []string{"prefix"},
+		},
+		{
+			name: "invalid package exported value",
+			body: strings.Replace(validBundle(), "      - name: app\n", "      - name: app\n        exported: nope\n", 1),
+			want: []string{"exported"},
 		},
 		{
 			name: "unknown paths field",

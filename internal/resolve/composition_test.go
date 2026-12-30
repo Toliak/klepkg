@@ -1,6 +1,10 @@
 package resolve
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/toliak/klepkg/internal/model"
+)
 
 func writeComposedPackage(t *testing.T, root, rel, name, extra string) {
 	t.Helper()
@@ -231,4 +235,65 @@ bundles:
         local_name: child-derived
 `)
 	assertPlanError(t, root, `environment "derived" base package "image" is not imported`)
+}
+
+func TestImportedPackageExportedFlagInheritesAndOverrides(t *testing.T) {
+	root := t.TempDir()
+	writeRootWithApp(t, root)
+	writeFile(t, root, "child/bundle.yaml", `schema: 1
+default_target: linux/amd64
+build_environments:
+  seed:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+repositories:
+  packages:
+    type: local
+    path: packages
+    packages:
+      - name: lib
+        exported: false
+`)
+	writeComposedPackage(t, root, "child/packages/lib", "lib", "")
+	parentBundle := func(exportLine string) string {
+		return `schema: 1
+default_target: linux/amd64
+build_environments:
+  debian-amd64:
+    build_platform: linux/amd64
+    family: debian
+    base_image: img
+repositories:
+  local:
+    type: local
+    path: packages
+    packages:
+      - name: app
+bundles:
+  child:
+    type: local
+    path: child
+    packages:
+      - name: lib
+        local_name: child-lib
+` + exportLine
+	}
+	writeFile(t, root, "bundle.yaml", parentBundle(""))
+	plan, err := LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libID := model.NodeID("child.packages", "lib", "linux/amd64", "debian-amd64")
+	if plan.Nodes[libID].Exported {
+		t.Fatal("imported package should inherit exported: false")
+	}
+	writeFile(t, root, "bundle.yaml", parentBundle("        exported: true\n"))
+	plan, err = LoadPlan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Nodes[libID].Exported {
+		t.Fatal("import entry exported: true should override child setting")
+	}
 }
