@@ -100,6 +100,7 @@ Package `ARG.yaml` files own variable definitions (scoped as `<local-package>/<A
 - [x] Use flattened `<paths.build>/<target-slug>/<build-environment>/<local-package>/` and matching `<paths.out>/` paths, with optional safe `bundle.yaml` `paths.build`/`paths.out` roots (defaults `build`/`out`), byte-identical file copies for explicit Containerfile-produced outputs, expanded target-variable placeholders, hashes, manifests with source/platform provenance, and atomic publication; no host archiving or successful stamp/partial output on failure.
 - [x] Add rebuild dependencies on recipes, overlays, Containerfiles, targets, ARG values, and dependency artifacts.
 - [x] Schedule independent nodes in parallel up to `--jobs` (default available CPUs); `plan` provides read-only inspection and optional SVG graph output.
+- [x] Support repeatable `--accept-stale-cache <package>` on `plan`/`build`/`dist` to reuse an existing valid cached result despite a changed build key, preserving its stamp key for dependents and failing when no valid cached result exists.
 - [x] Remove Makefile and shell-helper generation and the `generate` command; builds work without GNU Make.
 - [x] Move fixed tool, secret, and repository state under the ignored `.klepkg/` root; keep configurable build/out roots in `bundle.yaml` and implement `clean` directly in the tool.
 
@@ -112,7 +113,7 @@ Testing philosophy (pinned):
 - **If a unit test is created, it must check bad behaviour**: invalid schemas, malformed input, cycles, missing outputs, failed generation, bad diagnostics, nil-able pointer misuse, and other error/failure paths.
 
 - [x] Build one e2e fixture `base` / `middle` / `app` with two target Containerfiles, owned by `klepkg` tests only, including a package stored in a repository subdirectory.
-- [x] In that fixture cover multiple artifacts from one package, artifact selection by dependents (including Containerfile-created archive files and path/filename placeholders), cross-repository bundle-local renaming and context aliases, family/platform compatibility, package-built base images, mixed-environment and cross-environment dependency builds, all-packages/TARGET=all builds, no-op rebuilds, leaf/dependency/target-specific changes, failed-build cleanup, and direct execution without GNU Make or generated build files.
+- [x] In that fixture cover multiple artifacts from one package, artifact selection by dependents (including Containerfile-created archive files and path/filename placeholders), cross-repository bundle-local renaming and context aliases, family/platform compatibility, package-built base images, mixed-environment and cross-environment dependency builds, all-packages/TARGET=all builds, no-op rebuilds, leaf/dependency/target-specific changes, explicit `--accept-stale-cache` reuse, failed-build cleanup, and direct execution without GNU Make or generated build files.
 - [x] Cover missing outputs and dependency cycles with Go resolver unit tests, not the e2e fixture.
 - [x] Cover bundle selection boundaries: undefined repositories, missing lock entries, absent selected packages, ignored unselected packages, non-automatic dependency selection, and empty selection.
 - [x] Run the e2e fixture as a black-box pytest suite against the prebuilt static binary (`test/e2e`, Python 3.13 + uv + Ruff).

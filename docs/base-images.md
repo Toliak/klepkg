@@ -136,6 +136,11 @@ receives the matching local reference in `BASE_IMAGE`.
 - The base input identity is the source node's build key. Changing the
   producer's inputs invalidates consumers even if the rebuilt image happens to
   have identical content.
+- `--accept-stale-cache <producer-package>` (repeatable on `plan`, `build`, and
+  `dist`) deliberately accepts an existing valid cached producer result even
+  when its build key changed. Its old stamp key is preserved, so unchanged
+  image consumers remain cached; a missing or damaged cached result for the
+  changed key fails instead of rebuilding.
 - Base chains are checked for cycles.
 
 ## Deriving one image from another

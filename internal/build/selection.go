@@ -12,11 +12,13 @@ type Options struct {
 	BuildEnvironment string
 	Jobs             int
 	Graph            string
+	AcceptStaleCache []string
 }
 
 type selection struct {
-	Roots []*nodeData
-	Nodes []*nodeData
+	Roots       []*nodeData
+	Nodes       []*nodeData
+	AcceptStale map[string]bool
 }
 
 func selectBuild(prepared *preparedPlan, opts Options) (*selection, error) {
@@ -104,7 +106,11 @@ func selectBuild(prepared *preparedPlan, opts Options) (*selection, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &selection{Roots: roots, Nodes: nodes}, nil
+	sel := &selection{Roots: roots, Nodes: nodes}
+	if err := applyAcceptStaleCache(sel, opts.AcceptStaleCache); err != nil {
+		return nil, err
+	}
+	return sel, nil
 }
 
 func selectDist(prepared *preparedPlan, opts Options) (*selection, error) {
@@ -168,7 +174,38 @@ func selectDist(prepared *preparedPlan, opts Options) (*selection, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &selection{Roots: roots, Nodes: nodes}, nil
+	sel := &selection{Roots: roots, Nodes: nodes}
+	if err := applyAcceptStaleCache(sel, opts.AcceptStaleCache); err != nil {
+		return nil, err
+	}
+	return sel, nil
+}
+
+func applyAcceptStaleCache(sel *selection, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	selected := make(map[string]bool, len(sel.Nodes))
+	for _, nd := range sel.Nodes {
+		selected[nd.Node.LocalName] = true
+	}
+	requested := make(map[string]bool, len(names))
+	for _, name := range names {
+		if name == "" {
+			return fmt.Errorf("--accept-stale-cache: package name must not be empty")
+		}
+		if !selected[name] {
+			return fmt.Errorf("--accept-stale-cache: package %q is not in the selected build", name)
+		}
+		requested[name] = true
+	}
+	sel.AcceptStale = make(map[string]bool)
+	for _, nd := range sel.Nodes {
+		if requested[nd.Node.LocalName] {
+			sel.AcceptStale[nd.Node.ID] = true
+		}
+	}
+	return nil
 }
 
 func chooseEnvironment(candidates []*nodeData, requested string) (*nodeData, error) {

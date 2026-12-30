@@ -33,7 +33,7 @@ func (e Executor) Plan(plan *model.Plan, opts Options) error {
 	out := e.out()
 	fmt.Fprintf(out, "build plan: %d node(s)\n", len(sel.Nodes))
 	for _, nd := range sel.Nodes {
-		writeNodePlan(out, nd)
+		writeNodePlan(out, nd, sel.AcceptStale[nd.Node.ID])
 	}
 	for _, root := range sel.Roots {
 		if !root.Node.Exported || root.Node.OCIReference == "" || len(root.Artifacts) != 1 {
@@ -48,7 +48,7 @@ func (e Executor) Plan(plan *model.Plan, opts Options) error {
 	return nil
 }
 
-func writeNodePlan(w io.Writer, nd *nodeData) {
+func writeNodePlan(w io.Writer, nd *nodeData, acceptStale bool) {
 	node := nd.Node
 	fmt.Fprintf(w, "node %s\n", node.ID)
 	fmt.Fprintf(w, "  package: %s (source %s:%s)\n", node.LocalName, node.Repository, node.Package)
@@ -57,6 +57,9 @@ func writeNodePlan(w io.Writer, nd *nodeData) {
 	fmt.Fprintf(w, "  output type: %s\n", node.OutputType)
 	if !node.Exported {
 		fmt.Fprintln(w, "  exported: false")
+	}
+	if acceptStale {
+		fmt.Fprintln(w, "  accept stale cache: true")
 	}
 	fmt.Fprintf(w, "  containerfile: %s\n", nd.Containerfile)
 	fmt.Fprintf(w, "  work: %s\n", nd.Work)

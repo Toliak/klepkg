@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/toliak/klepkg/internal/build"
 )
@@ -14,6 +15,7 @@ const (
 	flagString flagKind = iota
 	flagBool
 	flagInt
+	flagStrings
 )
 
 type valueKind int
@@ -28,11 +30,12 @@ const (
 )
 
 type flagSpec struct {
-	Name    string
-	Kind    flagKind
-	Default any
-	Usage   string
-	Value   valueKind
+	Name       string
+	Kind       flagKind
+	Default    any
+	Usage      string
+	Value      valueKind
+	Repeatable bool
 }
 
 type argumentSpec struct {
@@ -84,6 +87,13 @@ func selectionFlags(withPackage bool) []flagSpec {
 			Default: "",
 			Usage:   "explicit build environment",
 			Value:   valueEnvironment,
+		},
+		flagSpec{
+			Name:       "accept-stale-cache",
+			Kind:       flagStrings,
+			Usage:      "reuse existing cached result for PACKAGE even if its build key changed (repeatable)",
+			Value:      valuePackage,
+			Repeatable: true,
 		},
 		flagSpec{
 			Name:    "jobs",
@@ -209,11 +219,25 @@ func lookupCommand(name string) commandSpec {
 	panic("unknown command spec: " + name)
 }
 
+type stringListFlag struct {
+	values []string
+}
+
+func (f *stringListFlag) String() string {
+	return strings.Join(f.values, ",")
+}
+
+func (f *stringListFlag) Set(value string) error {
+	f.values = append(f.values, value)
+	return nil
+}
+
 type flagParser struct {
 	fs      *flag.FlagSet
 	strings map[string]*string
 	bools   map[string]*bool
 	ints    map[string]*int
+	lists   map[string]*stringListFlag
 }
 
 func newFlagParser(command string, stderr io.Writer) *flagParser {
@@ -225,6 +249,7 @@ func newFlagParser(command string, stderr io.Writer) *flagParser {
 		strings: map[string]*string{},
 		bools:   map[string]*bool{},
 		ints:    map[string]*int{},
+		lists:   map[string]*stringListFlag{},
 	}
 	for _, f := range spec.Flags {
 		switch f.Kind {
@@ -234,6 +259,10 @@ func newFlagParser(command string, stderr io.Writer) *flagParser {
 			parser.bools[f.Name] = fs.Bool(f.Name, f.Default.(bool), f.Usage)
 		case flagInt:
 			parser.ints[f.Name] = fs.Int(f.Name, f.Default.(int), f.Usage)
+		case flagStrings:
+			list := &stringListFlag{}
+			parser.lists[f.Name] = list
+			fs.Var(list, f.Name, f.Usage)
 		default:
 			panic(fmt.Sprintf("unknown flag kind for %q", f.Name))
 		}
@@ -261,11 +290,20 @@ func (p *flagParser) integer(name string) int {
 	return *p.ints[name]
 }
 
+func (p *flagParser) stringsList(name string) []string {
+	list := p.lists[name]
+	if list == nil || len(list.values) == 0 {
+		return nil
+	}
+	return append([]string(nil), list.values...)
+}
+
 func (p *flagParser) buildOptions() build.Options {
 	opts := build.Options{
 		Target:           p.string("target"),
 		BuildEnvironment: p.string("build-environment"),
 		Jobs:             p.integer("jobs"),
+		AcceptStaleCache: p.stringsList("accept-stale-cache"),
 	}
 	if _, ok := p.strings["package"]; ok {
 		opts.Package = p.string("package")

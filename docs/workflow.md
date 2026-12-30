@@ -7,9 +7,9 @@ by invoking the `klepkg` binary directly (`--root <dir>` selects a bundle root).
 ./klepkgw init [--update]
 ./klepkgw configure [--defaults | --answers <file>]
 ./klepkgw check
-./klepkgw plan [--package <name>] [--target <platform|all>] [--build-environment <name>]
-./klepkgw build [--package <name>] [--target <platform|all>] [--build-environment <name>] [--jobs <n>]
-./klepkgw dist [--target <platform|all>] [--build-environment <name>] [--jobs <n>]
+./klepkgw plan [--package <name>] [--target <platform|all>] [--build-environment <name>] [--accept-stale-cache <package>]
+./klepkgw build [--package <name>] [--target <platform|all>] [--build-environment <name>] [--jobs <n>] [--accept-stale-cache <package>]
+./klepkgw dist [--target <platform|all>] [--build-environment <name>] [--jobs <n>] [--accept-stale-cache <package>]
 ./klepkgw clean
 ./klepkgw schema [bundle|info|arg|bundle-config]
 ./klepkgw completion zsh
@@ -53,7 +53,13 @@ YAML runtime, or preinstalled `klepkg` are required.
    `--target all` builds every derived target. Omitting `--package` builds all
    compatible packages for the target. Each package/target selects the unique
    allowed host-native environment unless `--build-environment` overrides it.
-   `--jobs` defaults to available CPUs.
+   `--jobs` defaults to available CPUs. `--accept-stale-cache <package>` is
+   repeatable and reuses an existing valid cached result for the named package
+   even when its build key changed, preserving its old stamp key so dependents
+   and package-built base-image consumers stay cached; it fails if the package
+   is not selected or has no valid cached result for the changed key, and warns
+   whenever a key mismatch is bypassed. The same flag is accepted by `plan`
+   (which marks the requested nodes) and `dist`.
 6. `./klepkgw dist` builds the selected targets, atomically replaces
    `paths.dist/` with flat versioned exports named by `export_filename`, and
    loads/tags selected image packages in local Podman storage when

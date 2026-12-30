@@ -279,11 +279,7 @@ func writeStamp(path, key string, files map[string]string) error {
 	return writeFileAtomic(path, []byte(b.String()), 0o644)
 }
 
-func cachedResultMatches(nd *nodeData, key string) bool {
-	st, err := readStamp(nd.Stamp)
-	if err != nil || st.Key != key {
-		return false
-	}
+func cachedResultValid(nd *nodeData, st *stampFile) bool {
 	expected := make([]string, 0, len(nd.Artifacts)+1)
 	for _, artifact := range nd.Artifacts {
 		expected = append(expected, artifact.PublishedRel)

@@ -465,6 +465,40 @@ def test_end_to_end(klepkg_bin: Path, bundle_root: Path) -> None:
     )
     after_base = after_base_repair
 
+    image_base_info = root / "packages/image-base/INFO.yaml"
+    image_base_info_original = read_text(image_base_info)
+    image_base_info.write_text(
+        image_base_info_original.replace('revision: "1"', 'revision: "2"', 1)
+    )
+    stale_plan = run(
+        root,
+        [
+            str(klepkg_bin),
+            "plan",
+            "--accept-stale-cache",
+            "image-base",
+        ],
+    )
+    assert "accept stale cache: true" in stale_plan.stdout, stale_plan.stdout
+    stale_before = stamp_times(root)
+    stale = run(
+        root,
+        [
+            str(klepkg_bin),
+            "build",
+            "--accept-stale-cache",
+            "image-base",
+            "--jobs",
+            "2",
+        ],
+    )
+    assert "accepting stale cached result" in stale.stderr, stale.stderr
+    assert "image-base" in stale.stderr, stale.stderr
+    assert stamp_times(root) == stale_before, (
+        "accept-stale-cache modified one or more stamps"
+    )
+    image_base_info.write_text(image_base_info_original)
+
     before_failure = stamp_times(root)
     app_a = root / "packages/app/target-a.Containerfile"
     original = app_a.read_text()

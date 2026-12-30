@@ -158,6 +158,9 @@ func zshCommandSpecs(spec commandSpec) []string {
 
 func zshFlagSpec(flag flagSpec) string {
 	name := "--" + flag.Name
+	if flag.Repeatable {
+		name = "*" + name
+	}
 	description := zshEscapeDescription(flag.Usage)
 	if flag.Kind == flagBool {
 		return zshQuote(fmt.Sprintf("%s[%s]", name, description))

@@ -89,6 +89,20 @@ func TestSchemaPrintsEmbeddedSchema(t *testing.T) {
 	}
 }
 
+func TestFlagParserAcceptStaleCacheRepeatable(t *testing.T) {
+	fs := newFlagParser("build", &bytes.Buffer{})
+	if err := fs.parse([]string{
+		"--accept-stale-cache", "base",
+		"--accept-stale-cache=seed-image",
+	}); err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	opts := fs.buildOptions()
+	if len(opts.AcceptStaleCache) != 2 || opts.AcceptStaleCache[0] != "base" || opts.AcceptStaleCache[1] != "seed-image" {
+		t.Fatalf("AcceptStaleCache = %#v", opts.AcceptStaleCache)
+	}
+}
+
 func TestConfigureInterruptedExitCode(t *testing.T) {
 	root := t.TempDir()
 	bundle := "schema: 1\ndefault_target: linux/amd64\nbuild_environments:\n  debian-amd64:\n    build_platform: linux/amd64\n    family: debian\n    base_image: docker.io/library/debian:latest\nrepositories:\n  packages:\n    type: local\n    path: packages\n    packages:\n      - name: app\n"

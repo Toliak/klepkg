@@ -155,7 +155,7 @@ func (e Executor) runNodes(prepared *preparedPlan, sel *selection, jobs int) err
 				ready = ready[1:]
 				running++
 				go func(id string) {
-					err := runCtx.buildNode(prepared, nodeSet[id])
+					err := runCtx.buildNode(prepared, nodeSet[id], sel.AcceptStale[id])
 					if err != nil {
 						err = fmt.Errorf("node %s: %w", id, err)
 					}
@@ -195,7 +195,7 @@ func (e Executor) runNodes(prepared *preparedPlan, sel *selection, jobs int) err
 	return firstErr
 }
 
-func (e Executor) buildNode(prepared *preparedPlan, nd *nodeData) (err error) {
+func (e Executor) buildNode(prepared *preparedPlan, nd *nodeData, acceptStale bool) (err error) {
 	ctx := e.context()
 	tmp := filepath.Join(nd.Work, ".tmp")
 	pubTmp := nd.Pub + ".tmp"
@@ -225,7 +225,18 @@ func (e Executor) buildNode(prepared *preparedPlan, nd *nodeData) (err error) {
 	if err != nil {
 		return err
 	}
-	if cachedResultMatches(nd, key) {
+	st, stampErr := readStamp(nd.Stamp)
+	if stampErr == nil && st.Key == key {
+		if cachedResultValid(nd, st) {
+			success = true
+			return nil
+		}
+	} else if acceptStale {
+		if stampErr != nil || !cachedResultValid(nd, st) {
+			return fmt.Errorf("no valid cached result for package %q; --accept-stale-cache requires an existing successful build", nd.Node.LocalName)
+		}
+		fmt.Fprintf(e.errOut(), "warning: accepting stale cached result for %s: build inputs changed (cached key %s, current key %s)\n",
+			nd.Node.ID, st.Key, key)
 		success = true
 		return nil
 	}

@@ -856,3 +856,176 @@ func TestDistOmitsUnexportedImageOCIExport(t *testing.T) {
 		t.Fatalf("unexported image structured artifact missing: %v", err)
 	}
 }
+
+func TestAcceptStaleCacheKeepsBaseImageConsumersCached(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("fixture selects linux/amd64")
+	}
+	root := t.TempDir()
+	plan, _ := imageConsumerPlan(t, root)
+	_, log := writeFakePodman(t, root)
+	var stdout, stderr bytes.Buffer
+	ex := Executor{Stdout: &stdout, Stderr: &stderr}
+	if err := ex.Build(plan, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	baseID := model.NodeID("local", "imagebase", "linux/amd64", "seed-env")
+	baseStamp := filepath.Join(root, "build", "linux-amd64", "seed-env", "imagebase", ".stamp")
+	appStamp := filepath.Join(root, "build", "linux-arm64", "production-env", "imageapp", ".stamp")
+	baseBefore, err := os.ReadFile(baseStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appBefore, err := os.ReadFile(appStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseInfoBefore, err := os.Stat(baseStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appInfoBefore, err := os.Stat(appStamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan.Nodes[baseID].PackageRevision = "2"
+	clearLog(t, log)
+	stdout.Reset()
+	stderr.Reset()
+	if err := ex.Build(plan, Options{AcceptStaleCache: []string{"imagebase"}}); err != nil {
+		t.Fatalf("stale cached build failed: %v", err)
+	}
+	if got := readLog(t, log); got != "" {
+		t.Fatalf("stale cached build invoked podman:\n%s", got)
+	}
+	if got, _ := os.ReadFile(baseStamp); !bytes.Equal(got, baseBefore) {
+		t.Fatal("stale cached base stamp changed")
+	}
+	if got, _ := os.ReadFile(appStamp); !bytes.Equal(got, appBefore) {
+		t.Fatal("stale cached consumer stamp changed")
+	}
+	baseInfoAfter, _ := os.Stat(baseStamp)
+	appInfoAfter, _ := os.Stat(appStamp)
+	if !baseInfoAfter.ModTime().Equal(baseInfoBefore.ModTime()) {
+		t.Fatal("stale cached base stamp was rewritten")
+	}
+	if !appInfoAfter.ModTime().Equal(appInfoBefore.ModTime()) {
+		t.Fatal("stale cached consumer stamp was rewritten")
+	}
+	if !strings.Contains(stderr.String(), "accepting stale cached result for local:imagebase@linux/amd64@seed-env") {
+		t.Fatalf("stale cached warning missing: %q", stderr.String())
+	}
+
+	clearLog(t, log)
+	stderr.Reset()
+	if err := ex.Build(plan, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	got := readLog(t, log)
+	if !strings.Contains(got, "/imagebase/Containerfile") || !strings.Contains(got, "/imageapp/Containerfile") {
+		t.Fatalf("normal build after revision change did not rebuild base and consumer:\n%s", got)
+	}
+}
+
+func TestAcceptStaleCacheRejectsInvalidCachedResult(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("fixture selects linux/amd64")
+	}
+	tests := []struct {
+		name   string
+		damage func(t *testing.T, root string)
+	}{
+		{
+			name: "damaged output",
+			damage: func(t *testing.T, root string) {
+				t.Helper()
+				archive := filepath.Join(root, "out", "linux-amd64", "seed-env", "imagebase", "image.oci.tar")
+				if err := os.WriteFile(archive, []byte("damaged"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "missing stamp",
+			damage: func(t *testing.T, root string) {
+				t.Helper()
+				stamp := filepath.Join(root, "build", "linux-amd64", "seed-env", "imagebase", ".stamp")
+				if err := os.Remove(stamp); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			plan, _ := imageConsumerPlan(t, root)
+			_, log := writeFakePodman(t, root)
+			ex := Executor{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+			if err := ex.Build(plan, Options{}); err != nil {
+				t.Fatal(err)
+			}
+			baseID := model.NodeID("local", "imagebase", "linux/amd64", "seed-env")
+			plan.Nodes[baseID].PackageRevision = "2"
+			tc.damage(t, root)
+			clearLog(t, log)
+			err := ex.Build(plan, Options{AcceptStaleCache: []string{"imagebase"}})
+			if err == nil || !strings.Contains(err.Error(), `no valid cached result for package "imagebase"`) {
+				t.Fatalf("invalid stale cache error = %v", err)
+			}
+			if got := readLog(t, log); got != "" {
+				t.Fatalf("invalid stale cache invoked podman:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestAcceptStaleCacheValidatesSelectionAndShowsInPlan(t *testing.T) {
+	root := t.TempDir()
+	plan := newTestPlan(t, root)
+	_, log := writeFakePodman(t, root)
+	ex := Executor{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	if err := ex.Build(plan, Options{Package: "base", AcceptStaleCache: []string{"app"}}); err == nil || !strings.Contains(err.Error(), `package "app" is not in the selected build`) {
+		t.Fatalf("unselected stale package error = %v", err)
+	}
+	if err := ex.Build(plan, Options{Package: "base", AcceptStaleCache: []string{""}}); err == nil || !strings.Contains(err.Error(), "package name must not be empty") {
+		t.Fatalf("empty stale package error = %v", err)
+	}
+	if got := readLog(t, log); got != "" {
+		t.Fatalf("invalid stale selection invoked podman:\n%s", got)
+	}
+	var out bytes.Buffer
+	ex.Stdout = &out
+	if err := ex.Plan(plan, Options{Package: "base", AcceptStaleCache: []string{"base"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "accept stale cache: true") {
+		t.Fatalf("plan omits stale cache selection:\n%s", out.String())
+	}
+}
+
+func TestDistAcceptStaleCacheReusesCachedOutputs(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("fixture selects linux/amd64")
+	}
+	root := t.TempDir()
+	plan := newTestPlan(t, root)
+	_, log := writeFakePodman(t, root)
+	ex := Executor{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	if err := ex.Dist(plan, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	baseID := model.NodeID("local", "base", "linux/amd64", "debian-amd64")
+	plan.Nodes[baseID].PackageRevision = "2"
+	clearLog(t, log)
+	if err := ex.Dist(plan, Options{AcceptStaleCache: []string{"base"}}); err != nil {
+		t.Fatalf("stale cached dist failed: %v", err)
+	}
+	if got := readLog(t, log); got != "" {
+		t.Fatalf("stale cached dist invoked podman:\n%s", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "dist", "bin.txt")); err != nil || string(got) != "bin\n" {
+		t.Fatalf("stale cached dist output = %q, %v", got, err)
+	}
+}

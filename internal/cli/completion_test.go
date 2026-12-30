@@ -27,10 +27,13 @@ func TestCompletionZsh(t *testing.T) {
 			t.Errorf("completion is missing command %q", spec.Name)
 		}
 		for _, flag := range spec.Flags {
-			if !strings.Contains(script, "'--"+flag.Name) {
+			if !strings.Contains(script, "--"+flag.Name) {
 				t.Errorf("completion is missing --%s for %s", flag.Name, spec.Name)
 			}
 		}
+	}
+	if !strings.Contains(script, "'*--accept-stale-cache=[") {
+		t.Fatal("completion does not mark --accept-stale-cache as repeatable")
 	}
 	for _, marker := range []string{
 		"helper=$bundle_dir/.klepkg/tool/klepkg",
