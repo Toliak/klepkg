@@ -15,13 +15,19 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/toliak/klepkg/internal/diag"
 	"github.com/toliak/klepkg/internal/model"
 )
 
 type Executor struct {
-	Context context.Context
-	Stdout  io.Writer
-	Stderr  io.Writer
+	Context  context.Context
+	Stdout   io.Writer
+	Stderr   io.Writer
+	LogLevel diag.Level
+}
+
+func (e Executor) logger() diag.Logger {
+	return diag.New(e.errOut(), e.LogLevel)
 }
 
 func (e Executor) out() io.Writer {
@@ -143,7 +149,7 @@ func (e Executor) runNodes(prepared *preparedPlan, sel *selection, jobs int) err
 	results := make(chan result, len(sel.Nodes))
 	stdout := &lockedWriter{w: e.out()}
 	stderr := &lockedWriter{w: e.errOut()}
-	runCtx := Executor{Context: ctx, Stdout: stdout, Stderr: stderr}
+	runCtx := Executor{Context: ctx, Stdout: stdout, Stderr: stderr, LogLevel: e.LogLevel}
 
 	running := 0
 	completed := 0
@@ -228,6 +234,7 @@ func (e Executor) buildNode(prepared *preparedPlan, nd *nodeData, acceptStale bo
 	st, stampErr := readStamp(nd.Stamp)
 	if stampErr == nil && st.Key == key {
 		if cachedResultValid(nd, st) {
+			e.logger().Debugf("node %s: cached result is current", nd.Node.ID)
 			success = true
 			return nil
 		}
@@ -235,13 +242,14 @@ func (e Executor) buildNode(prepared *preparedPlan, nd *nodeData, acceptStale bo
 		if stampErr != nil || !cachedResultValid(nd, st) {
 			return fmt.Errorf("no valid cached result for package %q; --accept-stale-cache requires an existing successful build", nd.Node.LocalName)
 		}
-		fmt.Fprintf(e.errOut(), "warning: accepting stale cached result for %s: build inputs changed (cached key %s, current key %s)\n",
+		e.logger().Warnf("accepting stale cached result for %s: build inputs changed (cached key %s, current key %s)",
 			nd.Node.ID, st.Key, key)
 		success = true
 		return nil
 	}
 	_ = os.Remove(nd.Stamp)
 	_ = os.Remove(nd.Stamp + ".tmp")
+	e.logger().Debugf("node %s: cache miss", nd.Node.ID)
 
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
@@ -352,12 +360,13 @@ func (e Executor) buildNode(prepared *preparedPlan, nd *nodeData, acceptStale bo
 		args = append(args, "--output", "type=local,dest="+exportDir, "-f", nd.Containerfile, contextPath)
 	}
 	if nd.Node.OutputType == model.OutputTypeImage && len(nd.Secrets) > 0 {
-		fmt.Fprintf(e.errOut(), "warning: image package %s target %s build environment %s uses build secrets; klepkg cannot verify that the published OCI archive does not contain secret material\n",
+		e.logger().AlwaysWarnf("image package %s target %s build environment %s uses build secrets; klepkg cannot verify that the published OCI archive does not contain secret material",
 			nd.Node.LocalName, nd.Node.Target, nd.Node.BuildEnvironment)
 	}
 	if nd.Node.OutputType == model.OutputTypeImage {
 		imageTag = nd.ImageTag
 	}
+	e.logger().Debugf("node %s: podman %s", nd.Node.ID, strings.Join(args, " "))
 	if err := e.podman(ctx, e.out(), e.errOut(), args...); err != nil {
 		return fmt.Errorf("podman build failed: %w", err)
 	}

@@ -25,6 +25,10 @@ klepkg completion zsh           # print zsh completion code to stdout
 klepkg --version
 ```
 
+Every command accepts `--log-level <error|warn|info|debug>` before or after the
+command; `KLEPKG_LOG_LEVEL` sets the default (`info` when unset). Levels gate
+`klepkg` diagnostics on stderr; command output and Podman output are unchanged.
+
 A bundle exposes the same workflow through `./klepkgw`, which passes every
 command and argument directly to the tool. The wrapper lazily acquires the
 pinned `klepkg` binary when needed; there are no bundle-specific wrapper

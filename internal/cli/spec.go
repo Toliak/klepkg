@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/toliak/klepkg/internal/build"
+	"github.com/toliak/klepkg/internal/diag"
 )
 
 type flagKind int
@@ -16,6 +17,7 @@ const (
 	flagBool
 	flagInt
 	flagStrings
+	flagLevel
 )
 
 type valueKind int
@@ -27,6 +29,7 @@ const (
 	valuePackage
 	valueTarget
 	valueEnvironment
+	valueLogLevel
 )
 
 type flagSpec struct {
@@ -50,6 +53,16 @@ type commandSpec struct {
 	Flags    []flagSpec
 	Args     []argumentSpec
 	Run      func(Runner, []string) int
+}
+
+func logLevelFlag() flagSpec {
+	return flagSpec{
+		Name:    "log-level",
+		Kind:    flagLevel,
+		Default: diag.LevelInfo,
+		Usage:   "diagnostic log level: error, warn, info, or debug",
+		Value:   valueLogLevel,
+	}
 }
 
 func rootFlag() flagSpec {
@@ -116,7 +129,7 @@ func planFlags() []flagSpec {
 }
 
 func commandSpecs() []commandSpec {
-	return []commandSpec{
+	specs := []commandSpec{
 		{
 			Name:     "init",
 			Synopsis: "init",
@@ -208,6 +221,10 @@ func commandSpecs() []commandSpec {
 			Run: Runner.runSchema,
 		},
 	}
+	for i := range specs {
+		specs[i].Flags = append(specs[i].Flags, logLevelFlag())
+	}
+	return specs
 }
 
 func lookupCommand(name string) commandSpec {
@@ -238,6 +255,7 @@ type flagParser struct {
 	bools   map[string]*bool
 	ints    map[string]*int
 	lists   map[string]*stringListFlag
+	levels  map[string]*levelFlag
 }
 
 func newFlagParser(command string, stderr io.Writer) *flagParser {
@@ -250,6 +268,7 @@ func newFlagParser(command string, stderr io.Writer) *flagParser {
 		bools:   map[string]*bool{},
 		ints:    map[string]*int{},
 		lists:   map[string]*stringListFlag{},
+		levels:  map[string]*levelFlag{},
 	}
 	for _, f := range spec.Flags {
 		switch f.Kind {
@@ -263,6 +282,10 @@ func newFlagParser(command string, stderr io.Writer) *flagParser {
 			list := &stringListFlag{}
 			parser.lists[f.Name] = list
 			fs.Var(list, f.Name, f.Usage)
+		case flagLevel:
+			value := &levelFlag{value: f.Default.(diag.Level)}
+			parser.levels[f.Name] = value
+			fs.Var(value, f.Name, f.Usage)
 		default:
 			panic(fmt.Sprintf("unknown flag kind for %q", f.Name))
 		}
@@ -298,6 +321,14 @@ func (p *flagParser) stringsList(name string) []string {
 	return append([]string(nil), list.values...)
 }
 
+func (p *flagParser) logLevel() (diag.Level, bool) {
+	value := p.levels["log-level"]
+	if value == nil || !value.set {
+		return diag.LevelInfo, false
+	}
+	return value.value, true
+}
+
 func (p *flagParser) buildOptions() build.Options {
 	opts := build.Options{
 		Target:           p.string("target"),
@@ -309,4 +340,23 @@ func (p *flagParser) buildOptions() build.Options {
 		opts.Package = p.string("package")
 	}
 	return opts
+}
+
+type levelFlag struct {
+	value diag.Level
+	set   bool
+}
+
+func (f *levelFlag) String() string {
+	return f.value.String()
+}
+
+func (f *levelFlag) Set(value string) error {
+	level, err := diag.ParseLevel(value)
+	if err != nil {
+		return err
+	}
+	f.value = level
+	f.set = true
+	return nil
 }

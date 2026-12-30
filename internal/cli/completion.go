@@ -102,13 +102,8 @@ func zshCompletionScript(specs []commandSpec) string {
 	fmt.Fprintf(&b, "  %s\n", zshDescribeEntry("version", "Print version"))
 	b.WriteString(")\n\n")
 	b.WriteString("local _klepkg_invocation=${words[1]}\n")
-	b.WriteString(`_arguments -C \
-  '(-h --help)-h[Show help]' \
-  '(-h --help)--help[Show help]' \
-  '--version[Print version]' \
-  '1:command:->command' \
-  '*::argument:->args'
-case $state in
+	fmt.Fprintf(&b, "_arguments -C \\\n  '(-h --help)-h[Show help]' \\\n  '(-h --help)--help[Show help]' \\\n  '--version[Print version]' \\\n  %s \\\n  '1:command:->command' \\\n  '*::argument:->args'\n", zshFlagSpec(logLevelFlag()))
+	b.WriteString(`case $state in
   command)
     _describe -t commands 'command' _klepkg_commands
     ;;
@@ -184,6 +179,8 @@ func zshValueAction(flag flagSpec) string {
 		return "_klepkg_target"
 	case valueEnvironment:
 		return "_klepkg_environment"
+	case valueLogLevel:
+		return "(error warn info debug)"
 	default:
 		return "_klepkg_none"
 	}
@@ -201,6 +198,8 @@ func zshValueName(value valueKind) string {
 		return "target"
 	case valueEnvironment:
 		return "environment"
+	case valueLogLevel:
+		return "level"
 	default:
 		return "value"
 	}

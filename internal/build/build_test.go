@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toliak/klepkg/internal/diag"
 	"github.com/toliak/klepkg/internal/model"
 	"github.com/toliak/klepkg/internal/optional"
 )
@@ -916,6 +917,16 @@ func TestAcceptStaleCacheKeepsBaseImageConsumersCached(t *testing.T) {
 	if !strings.Contains(stderr.String(), "accepting stale cached result for local:imagebase@linux/amd64@seed-env") {
 		t.Fatalf("stale cached warning missing: %q", stderr.String())
 	}
+
+	ex.LogLevel = diag.LevelError
+	stderr.Reset()
+	if err := ex.Build(plan, Options{AcceptStaleCache: []string{"imagebase"}}); err != nil {
+		t.Fatalf("stale cached build with log level error failed: %v", err)
+	}
+	if strings.Contains(stderr.String(), "accepting stale cached result") {
+		t.Fatalf("stale cached warning was not suppressed at error level: %q", stderr.String())
+	}
+	ex.LogLevel = diag.LevelInfo
 
 	clearLog(t, log)
 	stderr.Reset()

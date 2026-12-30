@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/toliak/klepkg/internal/diag"
 	"github.com/toliak/klepkg/internal/schema"
 )
 
@@ -136,5 +137,78 @@ func TestConfigureInterruptedExitCode(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "bundle-config.yaml")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("interrupted configure wrote bundle-config.yaml: %v", err)
+	}
+}
+
+func TestLogLevelInvalid(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     string
+		args    []string
+		message string
+	}{
+		{name: "environment", env: "loud", args: []string{"schema"}, message: "KLEPKG_LOG_LEVEL"},
+		{name: "leading", args: []string{"--log-level", "loud", "schema"}, message: "--log-level"},
+		{name: "leading equals", args: []string{"--log-level=loud", "schema"}, message: "--log-level"},
+		{name: "trailing", args: []string{"schema", "--log-level", "loud"}, message: "invalid log level"},
+		{name: "missing value", args: []string{"--log-level"}, message: "requires a value"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("KLEPKG_LOG_LEVEL", test.env)
+			var stdout, stderr bytes.Buffer
+			runner := Runner{Stdout: &stdout, Stderr: &stderr}
+			if code := runner.Run(test.args); code != ExitUsage {
+				t.Fatalf("Run(%v) = %d, want %d; stderr = %s", test.args, code, ExitUsage, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), test.message) {
+				t.Fatalf("Run(%v) stderr = %q, want %q", test.args, stderr.String(), test.message)
+			}
+		})
+	}
+}
+
+func TestLogLevelPrecedence(t *testing.T) {
+	t.Setenv("KLEPKG_LOG_LEVEL", "debug")
+	level, rest, err := initialLogLevel([]string{"--log-level", "warn", "check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if level != diag.LevelWarn || len(rest) != 1 || rest[0] != "check" {
+		t.Fatalf("initialLogLevel = %v, %v", level, rest)
+	}
+
+	level, rest, err = initialLogLevel([]string{"--log-level=error", "--log-level", "info", "check", "--log-level", "debug"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if level != diag.LevelInfo || len(rest) != 3 || rest[0] != "check" {
+		t.Fatalf("initialLogLevel repeated = %v, %v", level, rest)
+	}
+
+	fs := newFlagParser("check", &bytes.Buffer{})
+	if err := fs.parse([]string{"--log-level", "error"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Runner{LogLevel: level}).withLogLevel(fs); got.LogLevel != diag.LevelError {
+		t.Fatalf("trailing log level = %v, want %v", got.LogLevel, diag.LevelError)
+	}
+
+	fs = newFlagParser("check", &bytes.Buffer{})
+	if err := fs.parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Runner{LogLevel: level}).withLogLevel(fs); got.LogLevel != level {
+		t.Fatalf("fallback log level = %v, want %v", got.LogLevel, level)
+	}
+}
+
+func TestSecurityWarningsBypassLogLevel(t *testing.T) {
+	t.Setenv("KLEPKG_LOG_LEVEL", "")
+	var stderr bytes.Buffer
+	runner := Runner{Stderr: &stderr, LogLevel: diag.LevelError}
+	runner.printWarnings([]string{"image package secret-image uses build secrets"})
+	if !strings.Contains(stderr.String(), "warning: image package secret-image uses build secrets") {
+		t.Fatalf("security warning suppressed: %q", stderr.String())
 	}
 }

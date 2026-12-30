@@ -223,5 +223,12 @@ the one written in the consuming package's `INFO.yaml`.
 | `completion` | `zsh` | Prints a zsh completion function to stdout; offline, read-only, no Podman. Covers `klepkg` and `klepkgw`; wrapper dynamic values use only a cached tool. |
 | `--version`, `--help` | — | Version and usage. |
 
+Every command accepts `--log-level <error|warn|info|debug>` either before or
+after the command. `KLEPKG_LOG_LEVEL` sets the default (`info` when unset); an
+explicit flag overrides it, and if both placements are used the later flag
+wins. Levels gate `klepkg` diagnostics on stderr only: command stdout and
+Podman output are not filtered, errors are always shown, and image-package
+secret warnings remain unconditional.
+
 Configure env vars: `KLEPKG_<LOCAL>__<ARG>` or `KLEPKG_<ARG>`, uppercased with
 non-alphanumeric characters converted to `_`.

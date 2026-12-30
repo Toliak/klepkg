@@ -38,6 +38,8 @@ func TestCompletionZsh(t *testing.T) {
 	for _, marker := range []string{
 		"helper=$bundle_dir/.klepkg/tool/klepkg",
 		"__complete --root",
+		"--log-level=[",
+		"(error warn info debug)",
 		"_klepkg_package()",
 		"_klepkg_target()",
 		"_klepkg_environment()",
